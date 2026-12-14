@@ -16,6 +16,7 @@ on:
 jobs:
   build-ipa:
     name: Build Unsigned IPA (iOS 16+ / iOS 26 Liquid Glass)
+    # Xcode 26.3 on macOS 15 hosted runner
     runs-on: macos-15
     defaults:
       run:
