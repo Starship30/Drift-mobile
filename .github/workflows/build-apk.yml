@@ -41,13 +41,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Restore fixed debug keystore cache
-        uses: actions/cache@v4
-        with:
-          path: Android/signing/drift-debug.keystore
-          key: drift-fixed-debug-keystore-v1
-
-      - name: Prepare fixed signing keystore
+      - name: Restore signing keystore from GitHub Secrets (strict, no fallback)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -55,21 +49,20 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p signing
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > signing/drift-debug.keystore
-            echo "Restored keystore from GitHub Secrets."
-          elif [ ! -f signing/drift-debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore signing/drift-debug.keystore \
-              -storepass "${KEYSTORE_PASSWORD:-driftschedule}" \
-              -alias "${KEY_ALIAS:-driftdebug}" \
-              -keypass "${KEY_PASSWORD:-driftschedule}" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=DriftSchedule, OU=Mobile, O=Drift, L=Local, ST=Local, C=CN"
-            echo "Generated fixed debug keystore and cached for future builds."
-          else
-            echo "Using cached fixed debug keystore."
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is not configured. Refusing to silently generate a new keystore."
+            exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > signing/drift-debug.keystore
+          if [ ! -s signing/drift-debug.keystore ]; then
+            echo "ERROR: Decoded signing/drift-debug.keystore is empty."
+            exit 1
+          fi
+          echo "Restored persistent signing keystore from KEYSTORE_BASE64 secret."
+          keytool -list -v \
+            -keystore signing/drift-debug.keystore \
+            -storepass "${KEYSTORE_PASSWORD:-driftschedule}" \
+            | grep -E "Alias name|SHA1:|SHA256:"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
