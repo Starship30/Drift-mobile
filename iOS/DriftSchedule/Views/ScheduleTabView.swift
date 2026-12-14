@@ -934,48 +934,35 @@ struct ScheduleTabView: View {
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .strokeBorder(accent.opacity(isBeingDragged ? 0.85 : 0.32), lineWidth: isBeingDragged ? 1.5 : 0.7)
                                     )
-                                    .scaleEffect(isBeingDragged ? 1.06 : 1.0)
-                                    .opacity(isBeingDragged ? 0.84 : 1.0)
-                                    .zIndex(isBeingDragged ? 50 : 1)
-                                    .offset(
-                                        x: xOffset + (isBeingDragged ? dragTranslation.width : 0),
-                                        y: yOffset + (isBeingDragged ? dragTranslation.height : 0)
-                                    )
-                                    .onTapGesture {
-                                        if draggingEvent == nil {
-                                            selectedEvent = event
-                                        }
-                                    }
-                                    .gesture(
-                                        LongPressGesture(minimumDuration: 0.35, maximumDistance: 10)
-                                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-                                            .onChanged { value in
-                                                guard !viewModel.viewingPartnerSchedule else { return }
-                                                switch value {
-                                                case .second(true, let drag):
-                                                    if draggingEvent?.id != event.id {
-                                                        impactHaptic.impactOccurred()
-                                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
-                                                            draggingEvent = event
-                                                            draggingWeek = weekNum
-                                                        }
-                                                    }
-                                                    let t = drag?.translation ?? .zero
-                                                    dragTranslation = t
-                                                    let centerX = (xOffset + t.width) + dayColWidth / 2 - timeColWidth
-                                                    let centerY = (yOffset + t.height) + rowHeight / 2
-                                                    let computedDay = min(max(Int(floor(centerX / dayColWidth)) + 1, 1), 7)
-                                                    let computedSec = min(max(Int(floor(centerY / rowHeight)) + 1, 1), totalSections)
-                                                    if dropTargetDay != computedDay || dropTargetSection != computedSec {
-                                                        haptic.selectionChanged()
-                                                        dropTargetDay = computedDay
-                                                        dropTargetSection = computedSec
-                                                    }
-                                                default:
-                                                    break
+                                    .overlay(
+                                        CourseBlockInteractionOverlay(
+                                            isDragEnabled: !viewModel.viewingPartnerSchedule,
+                                            onTap: {
+                                                if draggingEvent == nil {
+                                                    selectedEvent = event
                                                 }
-                                            }
-                                            .onEnded { _ in
+                                            },
+                                            onDragBegan: {
+                                                impactHaptic.impactOccurred()
+                                                withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                                    draggingEvent = event
+                                                    draggingWeek = weekNum
+                                                    dragTranslation = .zero
+                                                }
+                                            },
+                                            onDragChanged: { t in
+                                                dragTranslation = t
+                                                let centerX = (xOffset + t.width) + dayColWidth / 2 - timeColWidth
+                                                let centerY = (yOffset + t.height) + rowHeight / 2
+                                                let computedDay = min(max(Int(floor(centerX / dayColWidth)) + 1, 1), 7)
+                                                let computedSec = min(max(Int(floor(centerY / rowHeight)) + 1, 1), totalSections)
+                                                if dropTargetDay != computedDay || dropTargetSection != computedSec {
+                                                    haptic.selectionChanged()
+                                                    dropTargetDay = computedDay
+                                                    dropTargetSection = computedSec
+                                                }
+                                            },
+                                            onDragEnded: {
                                                 let finalDay = dropTargetDay
                                                 let finalSec = dropTargetSection
                                                 let wasDragging = draggingEvent?.id == event.id
@@ -995,6 +982,14 @@ struct ScheduleTabView: View {
                                                     )
                                                 }
                                             }
+                                        )
+                                    )
+                                    .scaleEffect(isBeingDragged ? 1.06 : 1.0)
+                                    .opacity(isBeingDragged ? 0.84 : 1.0)
+                                    .zIndex(isBeingDragged ? 50 : 1)
+                                    .offset(
+                                        x: xOffset + (isBeingDragged ? dragTranslation.width : 0),
+                                        y: yOffset + (isBeingDragged ? dragTranslation.height : 0)
                                     )
                                 }
                             }
@@ -1198,4 +1193,94 @@ private struct PendingDragDrop {
     let week: Int
     let targetDay: Int
     let targetSection: Int
+}
+
+/// UIKit gesture bridge for week-grid course blocks:
+/// Uses `UILongPressGestureRecognizer` (no Pan/DragGesture) so horizontal swipes starting on a course
+/// block pass immediately to `TabView(.page)` with zero lag, while holding still 0.35s lifts and drags.
+private struct CourseBlockInteractionOverlay: UIViewRepresentable {
+    let isDragEnabled: Bool
+    let onTap: () -> Void
+    let onDragBegan: () -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
+
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.35
+        longPress.allowableMovement = 8
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = context.coordinator
+        view.addGestureRecognizer(longPress)
+        context.coordinator.longPress = longPress
+
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.longPress?.isEnabled = isDragEnabled
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: CourseBlockInteractionOverlay
+        weak var longPress: UILongPressGestureRecognizer?
+        private var startPointInWindow: CGPoint?
+
+        init(_ parent: CourseBlockInteractionOverlay) {
+            self.parent = parent
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // Once long-press drag has begun, block scroll/page gestures so dragging stays smooth
+            if gestureRecognizer === longPress,
+               (gestureRecognizer.state == .began || gestureRecognizer.state == .changed) {
+                return false
+            }
+            return true
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            if recognizer.state == .ended {
+                parent.onTap()
+            }
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard parent.isDragEnabled else { return }
+            let loc = recognizer.location(in: nil)
+            switch recognizer.state {
+            case .began:
+                startPointInWindow = loc
+                parent.onDragBegan()
+            case .changed:
+                guard let start = startPointInWindow else { return }
+                let dx = loc.x - start.x
+                let dy = loc.y - start.y
+                parent.onDragChanged(CGSize(width: dx, height: dy))
+            case .ended, .cancelled, .failed:
+                if startPointInWindow != nil {
+                    startPointInWindow = nil
+                    parent.onDragEnded()
+                }
+            default:
+                break
+            }
+        }
+    }
 }
