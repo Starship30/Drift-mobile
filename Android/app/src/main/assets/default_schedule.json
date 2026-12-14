@@ -1,0 +1,163 @@
+{
+  "semesterId": "demo-2026-fall",
+  "semesterCode": "2026-2027-1",
+  "semesterStartDate": "2026-09-07",
+  "semesterEndDate": "2027-01-24",
+  "coverage": {
+    "complete": true
+  },
+  "lastSyncTime": "2026-12-04T00:00:00.000Z",
+  "courses": [
+    {
+      "lessonId": 1001,
+      "courseCode": "CS201",
+      "name": "数据结构与算法设计",
+      "weekday": 1,
+      "startSection": 1,
+      "endSection": 2,
+      "rooms": ["东丽A302"],
+      "teachers": ["陈明"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1002,
+      "courseCode": "MATH204",
+      "name": "概率论与数理统计",
+      "weekday": 1,
+      "startSection": 3,
+      "endSection": 4,
+      "rooms": ["中区B205"],
+      "teachers": ["林静"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1003,
+      "courseCode": "ENG102",
+      "name": "大学英语视听说（进阶）",
+      "weekday": 1,
+      "startSection": 5,
+      "endSection": 6,
+      "rooms": ["外语楼401"],
+      "teachers": ["周晓晴"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    },
+    {
+      "lessonId": 1004,
+      "courseCode": "CS215",
+      "name": "操作系统原理与实验",
+      "weekday": 2,
+      "startSection": 1,
+      "endSection": 2,
+      "rooms": ["理科楼C410"],
+      "teachers": ["黄立群"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1005,
+      "courseCode": "ART108",
+      "name": "现代交互与视觉设计导论",
+      "weekday": 2,
+      "startSection": 7,
+      "endSection": 8,
+      "rooms": ["美术楼203"],
+      "teachers": ["许然"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    },
+    {
+      "lessonId": 1006,
+      "courseCode": "CS208",
+      "name": "计算机网络与通信协议",
+      "weekday": 3,
+      "startSection": 3,
+      "endSection": 4,
+      "rooms": ["东丽A208"],
+      "teachers": ["郑伟"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1007,
+      "courseCode": "PE201",
+      "name": "大学体育（羽毛球专项）",
+      "weekday": 3,
+      "startSection": 5,
+      "endSection": 6,
+      "rooms": ["体育馆二楼"],
+      "teachers": ["刘健"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    },
+    {
+      "lessonId": 1008,
+      "courseCode": "CS220",
+      "name": "数据库系统概论",
+      "weekday": 4,
+      "startSection": 1,
+      "endSection": 2,
+      "rooms": ["理科楼C305"],
+      "teachers": ["吴芳"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1009,
+      "courseCode": "CS201L",
+      "name": "数据结构上机实验",
+      "weekday": 4,
+      "startSection": 5,
+      "endSection": 6,
+      "rooms": ["实验中心502"],
+      "teachers": ["陈明"],
+      "weeks": [1, 3, 5, 7, 9, 11, 13, 15, 17]
+    },
+    {
+      "lessonId": 1010,
+      "courseCode": "CS230",
+      "name": "移动应用开发实践",
+      "weekday": 5,
+      "startSection": 1,
+      "endSection": 2,
+      "rooms": ["东丽B406"],
+      "teachers": ["张远"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1011,
+      "courseCode": "MATH204",
+      "name": "概率论与数理统计",
+      "weekday": 5,
+      "startSection": 3,
+      "endSection": 4,
+      "rooms": ["中区B205"],
+      "teachers": ["林静"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    },
+    {
+      "lessonId": 1012,
+      "courseCode": "GEN112",
+      "name": "科技伦理与创新思维",
+      "weekday": 5,
+      "startSection": 7,
+      "endSection": 8,
+      "rooms": ["文科楼105"],
+      "teachers": ["苏明远"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    },
+    {
+      "lessonId": 1013,
+      "courseCode": "CS299",
+      "name": "人工智能前沿研讨课",
+      "weekday": 5,
+      "startSection": 9,
+      "endSection": 10,
+      "rooms": ["报告厅二楼"],
+      "teachers": ["赵博"],
+      "weeks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    }
+  ],
+  "sectionTimes": [
+    { "startSection": 1, "endSection": 2, "startTime": "08:00", "endTime": "09:40" },
+    { "startSection": 3, "endSection": 4, "startTime": "10:00", "endTime": "11:40" },
+    { "startSection": 5, "endSection": 6, "startTime": "14:00", "endTime": "15:40" },
+    { "startSection": 7, "endSection": 8, "startTime": "16:00", "endTime": "17:40" },
+    { "startSection": 9, "endSection": 10, "startTime": "19:00", "endTime": "20:40" }
+  ],
+  "overrides": {}
+}

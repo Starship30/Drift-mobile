@@ -1,0 +1,80 @@
+name: DriftSchedule
+options:
+  bundleIdPrefix: com.drift
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    MARKETING_VERSION: "1.2.1"
+    CURRENT_PROJECT_VERSION: "10201"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  DriftSchedule:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DriftSchedule
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.drift.schedule
+        PRODUCT_NAME: DriftSchedule
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        INFOPLIST_FILE: DriftSchedule/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DriftSchedule/DriftSchedule.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    dependencies:
+      - target: DriftScheduleWidgetExtension
+        embed: true
+
+  DriftScheduleWidgetExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DriftScheduleWidget
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.drift.schedule.widget
+        PRODUCT_NAME: DriftScheduleWidgetExtension
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        INFOPLIST_FILE: DriftScheduleWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DriftScheduleWidget/DriftScheduleWidget.entitlements
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+
+schemes:
+  DriftSchedule:
+    build:
+      targets:
+        DriftSchedule: all
+        DriftScheduleWidgetExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release

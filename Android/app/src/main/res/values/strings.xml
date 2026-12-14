@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Drift</string>
+    <string name="widget_2x2_name">Drift 2×2 极简课表</string>
+    <string name="widget_2x2_description">极简 2×2 课表卡片，仅展示当前或下一节课程，无课自动切换明日首节。</string>
+    <string name="widget_name">Drift 4×2 标准课表</string>
+    <string name="widget_description">标准 4×2 课表卡片，离线展示今日剩余课程与明日预告。</string>
+    <string name="widget_4x4_name">Drift 4×4 全览课表</string>
+    <string name="widget_4x4_description">全览 4×4 课表卡片，可滑动查看当日全部课程并在底部预览明日首节。</string>
+    <string name="widget_utility_name">Drift 宿舍水电</string>
+    <string name="widget_utility_description">实时展示宿舍生活用水、照明插座电费与空调电费余量，支持自由缩放与低余额提醒。</string>
+    <string name="widget_exam_name">Drift 考试倒计时</string>
+    <string name="widget_exam_description">极简 2×2 液态玻璃考试倒计时卡片，展示最近一场未结束考试的剩余天数、科目与考场。</string>
+</resources>

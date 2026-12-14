@@ -1,0 +1,105 @@
+name: Build Drift APK (Release & Dev)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_env:
+        description: 'Target build environment (release / debug / both)'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - release
+          - debug
+
+jobs:
+  build:
+    name: Build Drift Release & Dev APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Restore fixed debug keystore cache
+        uses: actions/cache@v4
+        with:
+          path: signing/drift-debug.keystore
+          key: drift-fixed-debug-keystore-v1
+
+      - name: Prepare fixed signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p signing
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > signing/drift-debug.keystore
+            echo "Restored keystore from GitHub Secrets."
+          elif [ ! -f signing/drift-debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore signing/drift-debug.keystore \
+              -storepass "${KEYSTORE_PASSWORD:-driftschedule}" \
+              -alias "${KEY_ALIAS:-driftdebug}" \
+              -keypass "${KEY_PASSWORD:-driftschedule}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=DriftSchedule, OU=Mobile, O=Drift, L=Local, ST=Local, C=CN"
+            echo "Generated fixed debug keystore and cached for future builds."
+          else
+            echo "Using cached fixed debug keystore."
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Test relay protocol and error handling
+        run: gradle testDebugUnitTest --tests com.drift.schedule.data.ScheduleShareClientTest --stacktrace
+
+      - name: Build Release APK (R8 Optimized)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_env == 'both' || inputs.build_env == 'release' }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Build Dev/Test APK (.dev)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_env == 'both' || inputs.build_env == 'debug' }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload Release APK Artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_env == 'both' || inputs.build_env == 'release' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Drift-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Dev APK Artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_env == 'both' || inputs.build_env == 'debug' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Drift-dev-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

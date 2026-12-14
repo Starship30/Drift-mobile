@@ -1,0 +1,216 @@
+import {
+  CourseItem,
+  formatWeeksRange,
+  getCourseTimeRange,
+  getDayOfWeekLabel,
+  SectionTime,
+  SectionTimeRange
+} from '../model/ScheduleModels';
+import { LiquidGlassModifier, LiquidGlassVariant } from './LiquidGlassModifier';
+
+function applyHexAlpha(hex: string, alphaHex: string): string {
+  const clean: string = hex.startsWith('#') ? hex.substring(1) : hex;
+  if (clean.length === 6) {
+    return `#${alphaHex}${clean}`;
+  }
+  return `#${alphaHex}007AFF`;
+}
+
+@Component
+export struct CourseDetailSheet {
+  @Prop course: CourseItem = {
+    id: '',
+    name: '',
+    teacher: '',
+    location: '',
+    dayOfWeek: 1,
+    startSection: 1,
+    endSection: 2,
+    weeks: [],
+    colorHex: '#007AFF'
+  };
+  @Prop sectionTimes: SectionTime[] = [];
+  @Prop sectionTimeRanges: SectionTimeRange[] = [];
+  @Prop liquidGlassEnabled: boolean = true;
+  @Prop bottomSafeHeight: number = 28;
+  onClose: () => void = () => {};
+
+  @Builder
+  private buildTelemetryRow(label: string, value: string, isLast: boolean) {
+    Column() {
+      Row() {
+        Text(label)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.drift_text_secondary'))
+          .width(76)
+
+        Text(value)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.drift_text_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+      .padding({ top: 12, bottom: 12 })
+
+      if (!isLast) {
+        Divider()
+          .strokeWidth(0.5)
+          .color($r('app.color.drift_grid_line'))
+      }
+    }
+    .width('100%')
+  }
+
+  private getRoomDisplayText(): string {
+    if (this.course.roomAddress !== undefined && this.course.roomAddress.trim().length > 0) {
+      return this.course.roomAddress.trim();
+    }
+    return this.course.location.length > 0 ? this.course.location : '待定';
+  }
+
+  private getWeeksDisplayText(): string {
+    if (this.course.weekState !== undefined && this.course.weekState.trim().length > 0) {
+      return `第 ${this.course.weekState.trim()} 周`;
+    }
+    return formatWeeksRange(this.course.weeks);
+  }
+
+  private hasMetaSection(): boolean {
+    const hasCode: boolean = this.course.courseCode !== undefined && this.course.courseCode.length > 0;
+    const hasNo: boolean = this.course.lessonNo !== undefined && this.course.lessonNo.length > 0;
+    const hasCount: boolean = this.course.studentCount !== undefined && this.course.studentCount > 0;
+    return hasCode || hasNo || hasCount;
+  }
+
+  build() {
+    Column({ space: 14 }) {
+      // 顶部课程标题、精确时间与主题色标识
+      Row({ space: 12 }) {
+        Column()
+          .width(5)
+          .height(46)
+          .borderRadius(3)
+          .backgroundColor(this.course.colorHex)
+
+        Column({ space: 5 }) {
+          Text(this.course.name)
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.drift_text_primary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          Row({ space: 6 }) {
+            Text(`${getDayOfWeekLabel(this.course.dayOfWeek)} · 第 ${this.course.startSection}–${this.course.endSection} 节`)
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.course.colorHex)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor(applyHexAlpha(this.course.colorHex, '22'))
+
+            Text(getCourseTimeRange(this.course, this.sectionTimes, this.sectionTimeRanges))
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.drift_accent'))
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor($r('app.color.drift_accent_soft'))
+
+            if (this.course.credit !== undefined) {
+              Text(`${this.course.credit.toFixed(1)} 学分`)
+                .fontSize(11.5)
+                .fontColor($r('app.color.drift_text_secondary'))
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(10)
+                .backgroundColor($r('app.color.drift_card_bg'))
+            }
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      // 课程排课详细信息面板（对齐教务详情页：时间、教室地址、教师、教学周）
+      Column() {
+        this.buildTelemetryRow(
+          '上课时间',
+          getCourseTimeRange(this.course, this.sectionTimes, this.sectionTimeRanges),
+          false
+        )
+        this.buildTelemetryRow('上课教室', this.getRoomDisplayText(), false)
+        this.buildTelemetryRow('授课教师', this.course.teacher.length > 0 ? this.course.teacher : '未填写', false)
+        this.buildTelemetryRow('教学周次', this.getWeeksDisplayText(), !this.hasMetaSection())
+
+        if (this.course.lessonNo !== undefined && this.course.lessonNo.length > 0) {
+          this.buildTelemetryRow(
+            '课程序号',
+            this.course.lessonNo,
+            !(this.course.studentCount !== undefined && this.course.studentCount > 0)
+          )
+        } else if (this.course.courseCode !== undefined && this.course.courseCode.length > 0) {
+          this.buildTelemetryRow(
+            '课程代码',
+            this.course.courseCode,
+            !(this.course.studentCount !== undefined && this.course.studentCount > 0)
+          )
+        }
+
+        if (this.course.studentCount !== undefined && this.course.studentCount > 0) {
+          this.buildTelemetryRow('教学班人数', `${this.course.studentCount} 人`, true)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+      .attributeModifier(
+        new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.SHEET, 20)
+      )
+
+      // 备注信息（如有）
+      if (this.course.note !== undefined && this.course.note.trim().length > 0) {
+        Column({ space: 6 }) {
+          Text('课程备注')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.drift_text_secondary'))
+
+          Text(this.course.note)
+            .fontSize(14)
+            .lineHeight(20)
+            .fontColor($r('app.color.drift_text_primary'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding(16)
+        .attributeModifier(
+          new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.SHEET, 18)
+        )
+      }
+
+      // 底部关闭胶囊按钮
+      Button('完成', { type: ButtonType.Capsule })
+        .width('100%')
+        .height(44)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.drift_text_primary'))
+        .attributeModifier(
+          new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.CAPSULE, 999)
+        )
+        .onClick(() => {
+          this.onClose();
+        })
+    }
+    .width('100%')
+    .padding({
+      left: 20,
+      right: 20,
+      top: 12,
+      bottom: Math.max(this.bottomSafeHeight, 16) + 12
+    })
+  }
+}

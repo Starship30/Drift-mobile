@@ -1,0 +1,112 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "drift_page_bg",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "drift_card_bg",
+      "value": "#F2F2F7"
+    },
+    {
+      "name": "drift_surface_elevated",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "drift_capsule_bg",
+      "value": "#66FFFFFF"
+    },
+    {
+      "name": "drift_capsule_active",
+      "value": "#D9FFFFFF"
+    },
+    {
+      "name": "drift_capsule_border",
+      "value": "#CCFFFFFF"
+    },
+    {
+      "name": "drift_capsule_shadow",
+      "value": "#1A000000"
+    },
+    {
+      "name": "drift_liquid_glass_fill",
+      "value": "#96E2E5EC"
+    },
+    {
+      "name": "drift_liquid_glass_fallback",
+      "value": "#EBE7EAF0"
+    },
+    {
+      "name": "drift_liquid_glass_border",
+      "value": "#D9FFFFFF"
+    },
+    {
+      "name": "drift_liquid_glass_shadow",
+      "value": "#1C000000"
+    },
+    {
+      "name": "drift_liquid_btn_fill",
+      "value": "#8CE8EBF2"
+    },
+    {
+      "name": "drift_liquid_pill_bg",
+      "value": "#F2FFFFFF"
+    },
+    {
+      "name": "drift_liquid_pill_border",
+      "value": "#FFFFFFFF"
+    },
+    {
+      "name": "drift_liquid_pill_shadow",
+      "value": "#18000000"
+    },
+    {
+      "name": "drift_text_primary",
+      "value": "#000000"
+    },
+    {
+      "name": "drift_text_secondary",
+      "value": "#6C6C70"
+    },
+    {
+      "name": "drift_text_tertiary",
+      "value": "#8E8E93"
+    },
+    {
+      "name": "drift_glass_surface",
+      "value": "#F2F2F7"
+    },
+    {
+      "name": "drift_glass_border",
+      "value": "#14000000"
+    },
+    {
+      "name": "drift_grid_line",
+      "value": "#12000000"
+    },
+    {
+      "name": "drift_accent",
+      "value": "#007AFF"
+    },
+    {
+      "name": "drift_accent_soft",
+      "value": "#1A007AFF"
+    },
+    {
+      "name": "drift_success",
+      "value": "#34C759"
+    },
+    {
+      "name": "drift_warning",
+      "value": "#FF9500"
+    },
+    {
+      "name": "drift_danger",
+      "value": "#FF3B30"
+    }
+  ]
+}

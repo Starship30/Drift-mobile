@@ -1,0 +1,164 @@
+import SwiftUI
+import UIKit
+import WidgetKit
+
+struct ExamWidgetEntry: TimelineEntry {
+    let date: Date
+    let exams: [ExamItem]
+    let isSynced: Bool
+    let backgroundImage: UIImage?
+    let dimAlpha: Double
+    let blurRadius: Double
+    let liquidGlassEnabled: Bool
+}
+
+struct ExamWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ExamWidgetEntry {
+        ExamWidgetEntry(
+            date: Date(),
+            exams: ExamSnapshot.sample.upcoming(),
+            isSynced: true,
+            backgroundImage: nil,
+            dimAlpha: 0.30,
+            blurRadius: 0,
+            liquidGlassEnabled: true
+        )
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (ExamWidgetEntry) -> Void) {
+        completion(buildEntry(now: Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ExamWidgetEntry>) -> Void) {
+        let now = Date()
+        let entry = buildEntry(now: now)
+        let nextRefresh = Calendar.current.date(byAdding: .hour, value: 3, to: now) ?? now.addingTimeInterval(10800)
+        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+    }
+
+    private func buildEntry(now: Date) -> ExamWidgetEntry {
+        let store = SharedDataStore.shared
+        let bgImage = store.loadCustomBackgroundImage()
+
+        // Priority 1 (App Group) -> Priority 2 (Shared Keychain)
+        if let shared = store.loadWidgetSharedData() {
+            return ExamWidgetEntry(
+                date: now,
+                exams: shared.exams.upcoming(from: now),
+                isSynced: true,
+                backgroundImage: bgImage,
+                dimAlpha: shared.dimAlpha,
+                blurRadius: shared.blurRadius,
+                liquidGlassEnabled: shared.liquidGlass
+            )
+        }
+
+        return ExamWidgetEntry(
+            date: now,
+            exams: [],
+            isSynced: false,
+            backgroundImage: bgImage,
+            dimAlpha: store.widgetBgDimAlpha,
+            blurRadius: store.bgBlurRadius,
+            liquidGlassEnabled: store.liquidGlassEnabled
+        )
+    }
+}
+
+struct ExamCountdownWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: ExamWidgetEntry
+
+    private var hasBg: Bool { entry.backgroundImage != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("考试倒计时")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
+
+            if !entry.isSynced {
+                Spacer()
+                Text("暂未同步考试数据")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white : .primary)
+                Text("请先打开 Drift 同步学业信息")
+                    .font(.caption2)
+                    .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                Spacer()
+            } else if let first = entry.exams.first, family == .systemSmall {
+                Spacer()
+                Text(first.courseName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white : .primary)
+                    .lineLimit(2)
+                if let days = first.daysRemaining() {
+                    Text(days == 0 ? "就在今天" : "还有 \(days) 天")
+                        .font(.title2.bold())
+                        .foregroundStyle(hasBg ? .white : Color.accentColor)
+                }
+                Text(first.date)
+                    .font(.caption2)
+                    .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+            } else if entry.exams.isEmpty {
+                Spacer()
+                Text("暂无待考科目")
+                    .font(.subheadline)
+                    .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
+                Spacer()
+            } else {
+                ForEach(entry.exams.prefix(3)) { exam in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(exam.courseName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(hasBg ? .white : .primary)
+                                .lineLimit(1)
+                            Text("\(exam.date) · \(exam.displayPlaceName)")
+                                .font(.caption2)
+                                .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if let days = exam.daysRemaining() {
+                            Text(days == 0 ? "今天" : "\(days)天")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(hasBg ? .white : Color.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .adaptiveGlass(
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        enabled: entry.liquidGlassEnabled
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .adaptiveWidgetBackground {
+            if let img = entry.backgroundImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: entry.blurRadius * 0.5)
+                    .overlay(Color.black.opacity(entry.dimAlpha))
+            } else {
+                Color(uiColor: .secondarySystemBackground)
+            }
+        }
+    }
+}
+
+struct ExamCountdownWidget: Widget {
+    let kind: String = "DriftExamCountdownWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ExamWidgetProvider()) { entry in
+            ExamCountdownWidgetView(entry: entry)
+        }
+        .configurationDisplayName("考试倒计时")
+        .description("随时查看近期考试日程与剩余天数。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}

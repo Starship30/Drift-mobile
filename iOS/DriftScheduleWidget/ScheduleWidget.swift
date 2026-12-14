@@ -1,0 +1,372 @@
+import AppIntents
+import SwiftUI
+import UIKit
+import WidgetKit
+
+struct ScheduleWidgetEntry: TimelineEntry {
+    let date: Date
+    let dayView: WidgetDayView?
+    let backgroundImage: UIImage?
+    let dimAlpha: Double
+    let blurRadius: Double
+    let liquidGlassEnabled: Bool
+    let dataSource: WidgetDataSource
+    var syncError: String? = nil
+}
+
+@available(iOS 17.0, *)
+struct ScheduleWidgetConfigIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "漂流课表配置"
+    static var description = IntentDescription("无 App Group 时自动走共享 Keychain，也可手动填入 8 位同步码或 DRIFT1: 离线口令。")
+
+    @Parameter(title: "同步码 / DRIFT1: 口令", default: "")
+    var syncInput: String
+
+    @Parameter(title: "中转服务器地址（可选）", default: "")
+    var workerBaseUrl: String
+}
+
+@available(iOS 17.0, *)
+struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> ScheduleWidgetEntry {
+        ScheduleWidgetEntry(
+            date: Date(),
+            dayView: WidgetDayView.compute(schedule: .sample),
+            backgroundImage: nil,
+            dimAlpha: 0.30,
+            blurRadius: 0,
+            liquidGlassEnabled: true,
+            dataSource: .appGroup
+        )
+    }
+
+    func snapshot(for configuration: ScheduleWidgetConfigIntent, in context: Context) async -> ScheduleWidgetEntry {
+        await buildEntry(configuration: configuration, now: Date())
+    }
+
+    func timeline(for configuration: ScheduleWidgetConfigIntent, in context: Context) async -> Timeline<ScheduleWidgetEntry> {
+        let now = Date()
+        let entry = await buildEntry(configuration: configuration, now: now)
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
+        return Timeline(entries: [entry], policy: .after(nextRefresh))
+    }
+
+    private func buildEntry(configuration: ScheduleWidgetConfigIntent, now: Date) async -> ScheduleWidgetEntry {
+        let store = SharedDataStore.shared
+        let bgImage = store.loadCustomBackgroundImage()
+
+        // Priority 1 (App Group) -> Priority 2 (Shared Keychain)
+        if let shared = store.loadWidgetSharedData(), !shared.schedule.courses.isEmpty {
+            return ScheduleWidgetEntry(
+                date: now,
+                dayView: WidgetDayView.compute(schedule: shared.schedule, now: now),
+                backgroundImage: bgImage,
+                dimAlpha: shared.dimAlpha,
+                blurRadius: shared.blurRadius,
+                liquidGlassEnabled: shared.liquidGlass,
+                dataSource: shared.source
+            )
+        }
+
+        // Priority 3: Widget Edit Sheet Sync Code / DRIFT1: Offline Token
+        let input = configuration.syncInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !input.isEmpty {
+            let baseUrl = configuration.workerBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? store.shareApiBaseUrl
+                : configuration.workerBaseUrl
+            do {
+                if let resolved = try await WidgetSyncCodeResolver.resolve(input: input, baseUrl: baseUrl) {
+                    return ScheduleWidgetEntry(
+                        date: now,
+                        dayView: WidgetDayView.compute(schedule: resolved, now: now),
+                        backgroundImage: bgImage,
+                        dimAlpha: store.widgetBgDimAlpha,
+                        blurRadius: store.bgBlurRadius,
+                        liquidGlassEnabled: store.liquidGlassEnabled,
+                        dataSource: .widgetConfig
+                    )
+                }
+            } catch {
+                return ScheduleWidgetEntry(date: now, dayView: nil, backgroundImage: bgImage,
+                    dimAlpha: store.widgetBgDimAlpha, blurRadius: store.bgBlurRadius,
+                    liquidGlassEnabled: store.liquidGlassEnabled, dataSource: .none,
+                    syncError: ShareRelayProtocol.message(error))
+            }
+        }
+
+        // Priority 4: Unconfigured guidance
+        return ScheduleWidgetEntry(
+            date: now,
+            dayView: nil,
+            backgroundImage: bgImage,
+            dimAlpha: store.widgetBgDimAlpha,
+            blurRadius: store.bgBlurRadius,
+            liquidGlassEnabled: store.liquidGlassEnabled,
+            dataSource: .none
+        )
+    }
+}
+
+struct ScheduleStaticWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ScheduleWidgetEntry {
+        ScheduleWidgetEntry(
+            date: Date(),
+            dayView: WidgetDayView.compute(schedule: .sample),
+            backgroundImage: nil,
+            dimAlpha: 0.30,
+            blurRadius: 0,
+            liquidGlassEnabled: true,
+            dataSource: .appGroup
+        )
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (ScheduleWidgetEntry) -> Void) {
+        completion(buildEntry(now: Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleWidgetEntry>) -> Void) {
+        let now = Date()
+        let entry = buildEntry(now: now)
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
+        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+    }
+
+    private func buildEntry(now: Date) -> ScheduleWidgetEntry {
+        let store = SharedDataStore.shared
+        let bgImage = store.loadCustomBackgroundImage()
+        if let shared = store.loadWidgetSharedData(), !shared.schedule.courses.isEmpty {
+            return ScheduleWidgetEntry(
+                date: now,
+                dayView: WidgetDayView.compute(schedule: shared.schedule, now: now),
+                backgroundImage: bgImage,
+                dimAlpha: shared.dimAlpha,
+                blurRadius: shared.blurRadius,
+                liquidGlassEnabled: shared.liquidGlass,
+                dataSource: shared.source
+            )
+        }
+        return ScheduleWidgetEntry(
+            date: now,
+            dayView: nil,
+            backgroundImage: bgImage,
+            dimAlpha: store.widgetBgDimAlpha,
+            blurRadius: store.bgBlurRadius,
+            liquidGlassEnabled: store.liquidGlassEnabled,
+            dataSource: .none
+        )
+    }
+}
+
+struct ScheduleWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: ScheduleWidgetEntry
+
+    private var hasBg: Bool { entry.backgroundImage != nil }
+
+    var body: some View {
+        Group {
+            if let dayView = entry.dayView {
+                if family == .systemMedium {
+                    mediumBody(dayView: dayView)
+                } else {
+                    standardBody(dayView: dayView)
+                }
+            } else {
+                unconfiguredBody
+            }
+        }
+        .adaptiveWidgetBackground {
+            if let img = entry.backgroundImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: entry.blurRadius * 0.5)
+                    .overlay(Color.black.opacity(entry.dimAlpha))
+            } else {
+                Color(uiColor: .secondarySystemBackground)
+            }
+        }
+    }
+
+    private var unconfiguredBody: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "calendar")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white : Color.accentColor)
+                Text("Drift 课表")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white.opacity(0.9) : .secondary)
+                Spacer()
+            }
+            Spacer()
+            Text(entry.syncError == nil ? "暂未同步课表数据" : "课表同步失败")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(hasBg ? .white : .primary)
+            Text(entry.syncError ?? "请先打开 Drift 同步课表；若侧载无共享权限，可长按编辑小组件填入同步码或 DRIFT1: 口令。")
+                .font(.caption2)
+                .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                .lineLimit(family == .systemSmall ? 3 : 4)
+            Spacer()
+        }
+    }
+
+    private func mediumBody(dayView: WidgetDayView) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(dayView.isTomorrow ? "明日课表" : "今日课表")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
+
+                Text("第\(dayView.weekNumber)周")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(hasBg ? .white : Color.accentColor)
+
+                Text(dayView.dateLabel)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(dayView.courses.isEmpty ? "今日无课" : "共 \(dayView.courses.count) 节课")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white : Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule().fill((hasBg ? Color.white : Color.accentColor).opacity(hasBg ? 0.2 : 0.14))
+                    )
+            }
+            .frame(width: 96, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if dayView.courses.isEmpty {
+                    Spacer()
+                    Text(dayView.statusText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(hasBg ? .white.opacity(0.9) : .secondary)
+                    Spacer()
+                } else {
+                    ForEach(dayView.courses.prefix(3)) { course in
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(hasBg ? Color.white.opacity(0.85) : Color.accentColor)
+                                .frame(width: 3, height: 24)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(course.title)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(hasBg ? .white : .primary)
+                                    .lineLimit(1)
+                                Text("\(course.timeRangeLabel) · \(course.room)")
+                                    .font(.caption2)
+                                    .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .adaptiveGlass(
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous),
+                            enabled: entry.liquidGlassEnabled
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func standardBody(dayView: WidgetDayView) -> some View {
+        let maxCount = family == .systemSmall ? 2 : 5
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(dayView.isTomorrow ? "明日课表" : "今日课表")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
+                Spacer()
+                Text("第\(dayView.weekNumber)周")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(hasBg ? .white : Color.accentColor)
+            }
+
+            if dayView.courses.isEmpty {
+                Spacer()
+                Text(dayView.statusText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(hasBg ? .white.opacity(0.9) : .secondary)
+                Spacer()
+            } else {
+                ForEach(dayView.courses.prefix(maxCount)) { course in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(course.title)
+                            .font(family == .systemSmall ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                            .foregroundStyle(hasBg ? .white : .primary)
+                            .lineLimit(1)
+                        Text("\(course.timeRangeLabel) · \(course.room)")
+                            .font(.caption2)
+                            .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, family == .systemSmall ? 4 : 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .adaptiveGlass(
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        enabled: entry.liquidGlassEnabled
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+struct ScheduleIntentWidget: Widget {
+    let kind: String = "DriftScheduleWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: ScheduleWidgetConfigIntent.self,
+            provider: ScheduleIntentWidgetProvider()
+        ) { entry in
+            ScheduleWidgetView(entry: entry)
+        }
+        .configurationDisplayName("漂流课表")
+        .description("在桌面查看今日与明日课程安排，支持 2×2、2×4 与 4×4 尺寸。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct ScheduleStaticWidget: Widget {
+    let kind: String = "DriftScheduleWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ScheduleStaticWidgetProvider()) { entry in
+            ScheduleWidgetView(entry: entry)
+        }
+        .configurationDisplayName("漂流课表")
+        .description("在桌面查看今日与明日课程安排，支持 2×2、2×4 与 4×4 尺寸。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func adaptiveWidgetBackground<BG: View>(@ViewBuilder _ bg: () -> BG) -> some View {
+        if #available(iOS 17.0, *) {
+            self.containerBackground(for: .widget) {
+                bg()
+            }
+        } else {
+            self.padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(bg())
+        }
+    }
+}

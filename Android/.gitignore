@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+**/build/
+dist/
+signing/
+*.har
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+.DS_Store
+*.jks
+*.keystore
+captures/
+.cxx/

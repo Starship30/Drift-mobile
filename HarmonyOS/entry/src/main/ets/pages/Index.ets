@@ -1,0 +1,875 @@
+import { curves } from '@kit.ArkUI';
+import {
+  createDefaultAppConfig,
+  createMockLifeData,
+  createMockPartnerScheduleData,
+  createMockScheduleData,
+  DriftAppConfig,
+  DriftSyncResult,
+  LifeOverviewData,
+  ScheduleData,
+  SemesterConfig
+} from '../model/ScheduleModels';
+import { ScheduleStore } from '../store/ScheduleStore';
+import { CredentialStore } from '../store/CredentialStore';
+import {
+  DriftApiService,
+  generateSyncCode8,
+  generateWriteTokenHex
+} from '../service/DriftApiService';
+import {
+  AcademicSyncOutcome,
+  SchoolSyncClient,
+  SchoolSyncOutcome
+} from '../service/SchoolSyncClient';
+import {
+  UtilitySyncClient,
+  UtilitySyncOutcome
+} from '../service/UtilitySyncClient';
+import { LiquidGlassModifier, LiquidGlassVariant } from '../components/LiquidGlassModifier';
+import { CampusLoginSheet } from '../components/CampusLoginSheet';
+import { DormPickerSheet } from '../components/DormPickerSheet';
+import { ScheduleView } from '../views/ScheduleView';
+import { LifeView } from '../views/LifeView';
+import { ExamsView } from '../views/ExamsView';
+import { SettingsView } from '../views/SettingsView';
+
+interface BottomTabItem {
+  index: number;
+  label: string;
+  icon: Resource;
+}
+
+const BOTTOM_TABS: BottomTabItem[] = [
+  { index: 0, label: '课表', icon: $r('sys.symbol.calendar') },
+  { index: 1, label: '生活', icon: $r('sys.symbol.bolt_fill') },
+  { index: 2, label: '学业', icon: $r('sys.symbol.book') },
+  { index: 3, label: '设置', icon: $r('sys.symbol.gearshape') }
+];
+
+@Entry
+@Component
+struct Index {
+  @StorageProp('topSafeHeight') topSafeHeight: number = 0;
+  @StorageProp('bottomSafeHeight') bottomSafeHeight: number = 0;
+
+  @State currentTabIndex: number = 0;
+  @State mySchedule: ScheduleData = createMockScheduleData();
+  @State partnerSchedule: ScheduleData = createMockPartnerScheduleData();
+  @State lifeData: LifeOverviewData = createMockLifeData();
+  @State appConfig: DriftAppConfig = createDefaultAppConfig();
+
+  @State isLoggedIn: boolean = false;
+  @State showLoginSheet: boolean = false;
+  @State showDormPickerSheet: boolean = false;
+  @State isSyncingSchedule: boolean = false;
+  @State isSyncingAcademic: boolean = false;
+  @State isSyncingUtility: boolean = false;
+  @State isSyncingPartner: boolean = false;
+
+  @State scheduleBannerText: string = '';
+  @State academicStatusText: string = '';
+  @State utilityStatusText: string = '';
+  @State settingsStatusText: string = '';
+
+  // 底部胶囊滑动遮罩与弹簧手势状态
+  @State tabItemWidth: number = 78;
+  @State isDraggingTab: boolean = false;
+  @State isPressingTab: boolean = false;
+  @State tabDragStartX: number = 0;
+  @State tabDragCurrentX: number = 0;
+  @State hoveredTabIndex: number = 0;
+
+  private tabsController: TabsController = new TabsController();
+  private store: ScheduleStore = ScheduleStore.getInstance();
+  private credStore: CredentialStore = CredentialStore.getInstance();
+  private apiService: DriftApiService = DriftApiService.getInstance();
+  private schoolClient: SchoolSyncClient = SchoolSyncClient.getInstance();
+  private utilityClient: UtilitySyncClient = UtilitySyncClient.getInstance();
+
+  aboutToAppear(): void {
+    try {
+      const hostContext = this.getUIContext().getHostContext();
+      this.store.init(hostContext);
+      this.credStore.init(hostContext);
+    } catch (err) {
+      // Previewer 环境下静默降级为内存与内置 Mock 数据
+    }
+
+    const loadedConfig: DriftAppConfig = this.store.getConfig();
+    const creds = this.credStore.getCredentials();
+    this.isLoggedIn = this.credStore.isLoggedIn();
+
+    if (this.isLoggedIn && creds.username.length > 0) {
+      loadedConfig.studentAccount = creds.username;
+      loadedConfig.studentName = creds.studentName;
+    }
+
+    this.appConfig = loadedConfig;
+    this.mySchedule = this.store.loadCachedSchedule();
+    this.partnerSchedule = this.store.loadPartnerSchedule();
+    this.lifeData = this.store.loadUtilityCache();
+  }
+
+  private getBottomContentInset(): number {
+    return this.bottomSafeHeight + 104;
+  }
+
+  private getTabPillTranslateX(): number {
+    if (this.isDraggingTab) {
+      return this.tabDragCurrentX;
+    }
+    return this.currentTabIndex * this.tabItemWidth;
+  }
+
+  private getTabSpringAnim(): AnimateParam {
+    if (this.isDraggingTab) {
+      const immediate: AnimateParam = { duration: 0 };
+      return immediate;
+    }
+    const springParam: AnimateParam = {
+      curve: curves.springMotion(0.32, 0.82)
+    };
+    return springParam;
+  }
+
+  private cloneAppConfig(): DriftAppConfig {
+    const copy: DriftAppConfig = {
+      pairCode: this.appConfig.pairCode,
+      deviceId: this.appConfig.deviceId,
+      lastSyncAt: this.appConfig.lastSyncAt,
+      autoSync: this.appConfig.autoSync,
+      showWeekend: this.appConfig.showWeekend,
+      liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+      customBackgroundUri: this.appConfig.customBackgroundUri,
+      backgroundOverlayOpacity: this.appConfig.backgroundOverlayOpacity,
+      backgroundBlurRadius: this.appConfig.backgroundBlurRadius,
+      widgetOverlayOpacity: this.appConfig.widgetOverlayOpacity,
+      widgetBlurRadius: this.appConfig.widgetBlurRadius,
+      courseColorTheme: this.appConfig.courseColorTheme,
+      classReminderEnabled: this.appConfig.classReminderEnabled,
+      reminderMinutesBefore: this.appConfig.reminderMinutesBefore,
+      examReminderEnabled: this.appConfig.examReminderEnabled,
+      utilityLowBalanceAlert: this.appConfig.utilityLowBalanceAlert,
+      elecAlertThreshold: this.appConfig.elecAlertThreshold,
+      waterAlertThreshold: this.appConfig.waterAlertThreshold,
+      partnerPairCode: this.appConfig.partnerPairCode,
+      partnerName: this.appConfig.partnerName,
+      customRelayUrl: this.appConfig.customRelayUrl,
+      studentAccount: this.appConfig.studentAccount,
+      studentName: this.appConfig.studentName,
+      schoolName: this.appConfig.schoolName
+    };
+    return copy;
+  }
+
+  private async handleSaveConfig(updated: DriftAppConfig): Promise<void> {
+    this.appConfig = updated;
+    await this.store.saveConfig(updated);
+  }
+
+  private handleUpdateSemesterStart(newDate: string): void {
+    const oldSem: SemesterConfig = this.mySchedule.semester;
+    const nextSem: SemesterConfig = {
+      semesterId: oldSem.semesterId,
+      semesterCode: oldSem.semesterCode,
+      semesterName: oldSem.semesterName,
+      startDate: newDate,
+      endDate: oldSem.endDate,
+      totalWeeks: oldSem.totalWeeks,
+      sectionsPerDay: oldSem.sectionsPerDay,
+      sectionTimes: oldSem.sectionTimes,
+      sectionTimeRanges: oldSem.sectionTimeRanges
+    };
+    const nextSchedule: ScheduleData = {
+      version: this.mySchedule.version,
+      updatedAt: Date.now(),
+      semester: nextSem,
+      courses: this.mySchedule.courses,
+      exams: this.mySchedule.exams,
+      grades: this.mySchedule.grades,
+      isMock: this.mySchedule.isMock
+    };
+    this.mySchedule = nextSchedule;
+    this.store.saveScheduleCache(nextSchedule);
+  }
+
+  /**
+   * 校园账号登录成功后：立即更新课表、刷新用户信息，并在后台同步考试/成绩与宿舍水电
+   */
+  private async handleCampusLoginSuccess(syncedSchedule: ScheduleData): Promise<void> {
+    this.mySchedule = syncedSchedule;
+    this.isLoggedIn = true;
+    this.showLoginSheet = false;
+
+    const creds = this.credStore.getCredentials();
+    const nextCfg: DriftAppConfig = this.cloneAppConfig();
+    nextCfg.studentAccount = creds.username;
+    nextCfg.studentName = creds.studentName;
+    nextCfg.lastSyncAt = Date.now();
+    await this.handleSaveConfig(nextCfg);
+
+    this.scheduleBannerText = `已同步 ${syncedSchedule.courses.length} 组课程`;
+    this.settingsStatusText = `登录成功：${creds.studentName.length > 0 ? creds.studentName : creds.username}`;
+    setTimeout(() => {
+      this.scheduleBannerText = '';
+    }, 3000);
+
+    // 登录后顺序补齐考试、成绩与宿舍水电网费，避免共享 WebVPN/路由会话并发冲突
+    await this.syncAcademicAndUtilitySequentially();
+  }
+
+  private async syncAcademicAndUtilitySequentially(): Promise<void> {
+    await this.handleRefreshAcademic();
+    await this.handleRefreshUtility();
+  }
+
+  private async handleFullSyncSchool(): Promise<void> {
+    await this.handleRefreshSchedule();
+    if (this.credStore.isLoggedIn()) {
+      await this.syncAcademicAndUtilitySequentially();
+    }
+  }
+
+  private handleTabSelected(targetIndex: number): void {
+    if (this.currentTabIndex !== targetIndex) {
+      this.currentTabIndex = targetIndex;
+      this.hoveredTabIndex = targetIndex;
+      this.tabsController.changeIndex(targetIndex);
+    }
+    if (!this.isLoggedIn) {
+      return;
+    }
+    // 切换到生活页或学业页时，若仍为演示数据则自动触发真实同步
+    if (targetIndex === 1 && this.lifeData.isMock === true && !this.isSyncingUtility) {
+      this.handleRefreshUtility();
+    } else if (
+      targetIndex === 2 &&
+      (this.mySchedule.isMock === true ||
+        (this.mySchedule.exams.length === 0 && this.mySchedule.grades.length === 0 && this.academicStatusText.length === 0)) &&
+      !this.isSyncingAcademic
+    ) {
+      this.handleRefreshAcademic();
+    }
+  }
+
+  private async handleLogoutCampus(): Promise<void> {
+    this.credStore.clearAllAuth();
+    this.schoolClient.clearSession();
+    this.isLoggedIn = false;
+
+    const nextCfg: DriftAppConfig = this.cloneAppConfig();
+    nextCfg.studentAccount = '';
+    nextCfg.studentName = '';
+    await this.handleSaveConfig(nextCfg);
+    this.settingsStatusText = '已退出校园账号';
+  }
+
+  /**
+   * 刷新真实课表（未登录时弹出校园统一认证登录面板）
+   */
+  private async handleRefreshSchedule(): Promise<void> {
+    if (!this.credStore.isLoggedIn()) {
+      this.showLoginSheet = true;
+      return;
+    }
+    if (this.isSyncingSchedule) {
+      return;
+    }
+
+    this.isSyncingSchedule = true;
+    this.scheduleBannerText = '正在同步最新课表...';
+    this.settingsStatusText = '正在同步整学期课表...';
+
+    const outcome: SchoolSyncOutcome = await this.schoolClient.synchronizeSchedule((stage: string) => {
+      this.scheduleBannerText = stage;
+      this.settingsStatusText = stage;
+    });
+
+    this.isSyncingSchedule = false;
+    if (outcome.success && outcome.schedule !== undefined) {
+      this.mySchedule = outcome.schedule;
+      const nextCfg: DriftAppConfig = this.cloneAppConfig();
+      nextCfg.lastSyncAt = Date.now();
+      await this.handleSaveConfig(nextCfg);
+      this.scheduleBannerText = outcome.message;
+      this.settingsStatusText = outcome.message;
+      setTimeout(() => {
+        this.scheduleBannerText = '';
+      }, 3000);
+    } else {
+      this.scheduleBannerText = outcome.message;
+      this.settingsStatusText = outcome.message;
+    }
+
+    // 若已绑定搭子同步码，同时静默拉取搭子课表
+    if (this.appConfig.partnerPairCode.trim().length === 8) {
+      this.handleBindPartnerCode(this.appConfig.partnerPairCode);
+    }
+  }
+
+  /**
+   * 刷新真实考试倒计时与成绩单
+   */
+  private async handleRefreshAcademic(): Promise<void> {
+    if (!this.credStore.isLoggedIn()) {
+      this.showLoginSheet = true;
+      return;
+    }
+    if (this.isSyncingAcademic) {
+      return;
+    }
+
+    this.isSyncingAcademic = true;
+    this.academicStatusText = '正在同步考试安排与成绩单...';
+
+    const outcome: AcademicSyncOutcome = await this.schoolClient.synchronizeAcademic((stage: string) => {
+      this.academicStatusText = stage;
+    });
+
+    this.isSyncingAcademic = false;
+    if (outcome.success && outcome.exams !== undefined && outcome.grades !== undefined) {
+      const updated: ScheduleData = {
+        version: this.mySchedule.version,
+        updatedAt: Date.now(),
+        semester: this.mySchedule.semester,
+        courses: this.mySchedule.courses,
+        exams: outcome.exams,
+        grades: outcome.grades,
+        isMock: false
+      };
+      this.mySchedule = updated;
+      this.academicStatusText = outcome.message;
+    } else {
+      this.academicStatusText = outcome.message;
+    }
+  }
+
+  /**
+   * 刷新真实智慧能源宿舍水电与 Dr.COM 校园网状态
+   */
+  private async handleRefreshUtility(): Promise<void> {
+    if (!this.credStore.isLoggedIn()) {
+      this.showLoginSheet = true;
+      return;
+    }
+    if (this.isSyncingUtility) {
+      return;
+    }
+
+    this.isSyncingUtility = true;
+    this.utilityStatusText = '正在连接智慧能源与校园网...';
+    this.settingsStatusText = '正在刷新宿舍水电与校园网...';
+
+    const outcome: UtilitySyncOutcome = await this.utilityClient.fetchAndCache();
+    this.isSyncingUtility = false;
+
+    if (outcome.success && outcome.data !== undefined) {
+      this.lifeData = outcome.data;
+      this.utilityStatusText = outcome.message;
+      this.settingsStatusText = outcome.message;
+    } else {
+      this.utilityStatusText = outcome.message;
+      this.settingsStatusText = outcome.message;
+    }
+  }
+
+  /**
+   * 双人课表：生成 6 位分享短码（POST /share）
+   */
+  private async handleCreateShareCode(): Promise<void> {
+    if (this.isSyncingPartner) {
+      return;
+    }
+    this.isSyncingPartner = true;
+    this.settingsStatusText = '正在生成 6 位分享短码...';
+
+    const res: DriftSyncResult = await this.apiService.createShareCode(
+      this.mySchedule,
+      this.appConfig.deviceId,
+      this.appConfig.customRelayUrl
+    );
+    this.isSyncingPartner = false;
+    this.settingsStatusText = res.message;
+
+    if (res.success && res.syncCode !== undefined && res.syncCode.length === 8) {
+      const nextCfg: DriftAppConfig = this.cloneAppConfig();
+      nextCfg.partnerPairCode = res.syncCode;
+      await this.handleSaveConfig(nextCfg);
+    }
+  }
+
+  /**
+   * 双人课表：创建并推送 8 位持久同步码（PUT /sync/:syncId）
+   */
+  private async handlePushPartnerSync(): Promise<void> {
+    if (this.isSyncingPartner) {
+      return;
+    }
+    this.isSyncingPartner = true;
+    this.settingsStatusText = '正在推送课表至 8 位持久同步通道...';
+
+    const creds = this.credStore.getCredentials();
+    let writeToken: string = creds.partnerWriteToken;
+    if (writeToken.length < 16) {
+      writeToken = generateWriteTokenHex();
+      this.credStore.setPartnerWriteToken(writeToken);
+    }
+    const targetSyncId: string = this.appConfig.partnerPairCode.trim().length === 8
+      ? this.appConfig.partnerPairCode.trim().toUpperCase()
+      : generateSyncCode8();
+
+    const res: DriftSyncResult = await this.apiService.pushSyncSchedule(
+      targetSyncId,
+      writeToken,
+      this.mySchedule,
+      this.appConfig.deviceId,
+      this.appConfig.customRelayUrl
+    );
+    this.isSyncingPartner = false;
+    this.settingsStatusText = res.message;
+
+    if (res.success && res.syncCode !== undefined) {
+      const nextCfg: DriftAppConfig = this.cloneAppConfig();
+      nextCfg.partnerPairCode = res.syncCode;
+      nextCfg.lastSyncAt = Date.now();
+      await this.handleSaveConfig(nextCfg);
+    }
+  }
+
+  /**
+   * 双人课表：兑换 6 位短码或拉取 8 位同步码导入对方课表
+   */
+  private async handleBindPartnerCode(code: string): Promise<void> {
+    if (this.isSyncingPartner) {
+      return;
+    }
+    const clean: string = code.trim().toUpperCase();
+    if (clean.length === 0) {
+      const nextCfg: DriftAppConfig = this.cloneAppConfig();
+      nextCfg.partnerPairCode = '';
+      await this.handleSaveConfig(nextCfg);
+      this.settingsStatusText = '已清除搭子同步码';
+      return;
+    }
+
+    this.isSyncingPartner = true;
+    this.settingsStatusText = `正在连接中转服务器同步 ${clean}...`;
+
+    const res: DriftSyncResult = await this.apiService.bindOrPullPartner(
+      clean,
+      this.mySchedule,
+      this.appConfig.deviceId,
+      this.appConfig.customRelayUrl
+    );
+    this.isSyncingPartner = false;
+    this.settingsStatusText = res.message;
+
+    if (res.success) {
+      if (res.data !== undefined) {
+        this.partnerSchedule = res.data;
+        this.store.savePartnerScheduleCache(res.data);
+      }
+      const nextCfg: DriftAppConfig = this.cloneAppConfig();
+      nextCfg.partnerPairCode = res.syncCode !== undefined && res.syncCode.length > 0 ? res.syncCode : clean;
+      nextCfg.lastSyncAt = Date.now();
+      await this.handleSaveConfig(nextCfg);
+    }
+  }
+
+  @Builder
+  private buildLoginSheet() {
+    CampusLoginSheet({
+      liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+      bottomSafeHeight: Math.max(this.bottomSafeHeight, 20),
+      onLoginSuccess: (schedule: ScheduleData) => {
+        this.handleCampusLoginSuccess(schedule);
+      },
+      onClose: () => {
+        this.showLoginSheet = false;
+      }
+    })
+  }
+
+  private handleOpenDormPicker(): void {
+    if (!this.credStore.isLoggedIn()) {
+      this.showLoginSheet = true;
+      return;
+    }
+    this.showDormPickerSheet = true;
+  }
+
+  private handleSelectDorm(roomId: string, label: string): void {
+    this.credStore.setDormSelection(roomId, label);
+    this.utilityClient.clearInMemorySession();
+    this.utilityStatusText = `已切换至 ${label}，正在刷新水电与空调表...`;
+    this.settingsStatusText = this.utilityStatusText;
+    this.handleRefreshUtility();
+  }
+
+  @Builder
+  private buildDormPickerSheet() {
+    DormPickerSheet({
+      bottomSafeHeight: Math.max(this.bottomSafeHeight, 20),
+      currentDormLabel: this.lifeData.utility.dormName,
+      onSelectDorm: (roomId: string, label: string) => {
+        this.handleSelectDorm(roomId, label);
+      },
+      onClose: () => {
+        this.showDormPickerSheet = false;
+      }
+    })
+  }
+
+  @Builder
+  private buildFloatingCapsuleBar() {
+    Row() {
+      Row() {
+        Stack({ alignContent: Alignment.Start }) {
+          // 1. 底层：滑动液态玻璃透镜滑块背景
+          Column()
+            .width(this.tabItemWidth)
+            .height('100%')
+            .borderRadius(999)
+            .backgroundColor($r('app.color.drift_liquid_pill_bg'))
+            .border({
+              width: 1,
+              color: $r('app.color.drift_liquid_pill_border')
+            })
+            .shadow({
+              radius: 10,
+              color: $r('app.color.drift_liquid_pill_shadow'),
+              offsetX: 0,
+              offsetY: 2
+            })
+            .translate({ x: this.getTabPillTranslateX() })
+            .scale({
+              x: this.isPressingTab || this.isDraggingTab ? 0.96 : 1.0,
+              y: this.isPressingTab || this.isDraggingTab ? 0.94 : 1.0
+            })
+            .animation(this.getTabSpringAnim())
+
+          // 2. 中层：未选中态灰色图标与文字（全宽常驻）
+          Row({ space: 0 }) {
+            ForEach(BOTTOM_TABS, (item: BottomTabItem) => {
+              Column({ space: 3 }) {
+                SymbolGlyph(item.icon)
+                  .fontSize(21)
+                  .fontColor([$r('app.color.drift_text_secondary')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+
+                Text(item.label)
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.drift_text_secondary'))
+              }
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .layoutWeight(1)
+              .height('100%')
+            }, (item: BottomTabItem) => `tab-base-${item.index}`)
+          }
+          .width('100%')
+          .height('100%')
+          .hitTestBehavior(HitTestMode.None)
+
+          // 3. 遮罩高亮层：随滑块裁剪窗口移动，内部反向偏移，让被滑块碰到的图标与文字部分实时变蓝
+          Stack({ alignContent: Alignment.Start }) {
+            Row({ space: 0 }) {
+              ForEach(BOTTOM_TABS, (item: BottomTabItem) => {
+                Column({ space: 3 }) {
+                  SymbolGlyph(item.icon)
+                    .fontSize(21)
+                    .fontColor([$r('app.color.drift_accent')])
+                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+
+                  Text(item.label)
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.drift_accent'))
+                }
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .width(this.tabItemWidth)
+                .height('100%')
+              }, (item: BottomTabItem) => `tab-mask-${item.index}`)
+            }
+            .width(this.tabItemWidth * 4)
+            .height('100%')
+            .translate({ x: -this.getTabPillTranslateX() })
+            .animation(this.getTabSpringAnim())
+          }
+          .width(this.tabItemWidth)
+          .height('100%')
+          .borderRadius(999)
+          .clip(true)
+          .translate({ x: this.getTabPillTranslateX() })
+          .animation(this.getTabSpringAnim())
+          .hitTestBehavior(HitTestMode.None)
+
+          // 4. 顶层：透明交互层（处理点击与按压反馈）
+          Row({ space: 0 }) {
+            ForEach(BOTTOM_TABS, (item: BottomTabItem) => {
+              Column()
+                .layoutWeight(1)
+                .height('100%')
+                .backgroundColor(Color.Transparent)
+                .onTouch((event: TouchEvent) => {
+                  if (event.type === TouchType.Down) {
+                    this.isPressingTab = true;
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.isPressingTab = false;
+                  }
+                })
+                .onClick(() => {
+                  this.handleTabSelected(item.index);
+                })
+            }, (item: BottomTabItem) => `tab-hit-${item.index}`)
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(Color.Transparent)
+        }
+        .width('100%')
+        .height('100%')
+        .onAreaChange((_oldVal: Area, newVal: Area) => {
+          const w: number = Number(newVal.width);
+          if (!Number.isNaN(w) && w > 0) {
+            this.tabItemWidth = w / 4;
+          }
+        })
+        .gesture(
+          PanGesture({ direction: PanDirection.Horizontal, distance: 3 })
+            .onActionStart(() => {
+              this.tabDragStartX = this.currentTabIndex * this.tabItemWidth;
+              this.tabDragCurrentX = this.tabDragStartX;
+              this.hoveredTabIndex = this.currentTabIndex;
+              this.isDraggingTab = true;
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              const maxOffset: number = this.tabItemWidth * 3;
+              let nextX: number = this.tabDragStartX + event.offsetX;
+              if (nextX < 0) {
+                nextX = 0;
+              }
+              if (nextX > maxOffset) {
+                nextX = maxOffset;
+              }
+              this.tabDragCurrentX = nextX;
+              const targetIdx: number = Math.max(0, Math.min(3, Math.round(nextX / this.tabItemWidth)));
+              if (targetIdx !== this.hoveredTabIndex) {
+                this.hoveredTabIndex = targetIdx;
+              }
+            })
+            .onActionEnd(() => {
+              const target: number = this.hoveredTabIndex;
+              this.isDraggingTab = false;
+              this.isPressingTab = false;
+              this.handleTabSelected(target);
+            })
+            .onActionCancel(() => {
+              this.isDraggingTab = false;
+              this.isPressingTab = false;
+            })
+        )
+      }
+      .width('92%')
+      .height(58)
+      .padding({ left: 5, right: 5, top: 4, bottom: 4 })
+      .attributeModifier(
+        new LiquidGlassModifier(this.appConfig.liquidGlassEnabled, LiquidGlassVariant.CAPSULE, 999)
+      )
+    }
+    .justifyContent(FlexAlign.Center)
+    .width('100%')
+    .padding({ bottom: this.bottomSafeHeight + 10 })
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 1. 纯白（浅色）/ 纯黑（深色）全屏沉浸式背景层
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.drift_page_bg'))
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      // 2. 预留自定义壁纸与遮罩透明度层
+      if (this.appConfig.customBackgroundUri.length > 0) {
+        if (this.appConfig.customBackgroundUri !== 'preset_tint') {
+          Image(this.appConfig.customBackgroundUri)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .blur(this.appConfig.backgroundBlurRadius)
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        }
+
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#000000')
+          .opacity(this.appConfig.backgroundOverlayOpacity)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      }
+
+      // 3. 多 Tab 主内容容器
+      Tabs({
+        barPosition: BarPosition.End,
+        index: this.currentTabIndex,
+        controller: this.tabsController
+      }) {
+        TabContent() {
+          ScheduleView({
+            mySchedule: this.mySchedule,
+            partnerSchedule: this.partnerSchedule,
+            appConfig: this.appConfig,
+            topSafeHeight: this.topSafeHeight,
+            bottomInsetHeight: this.getBottomContentInset(),
+            syncBannerText: this.scheduleBannerText,
+            onRefreshRequest: () => {
+              this.handleRefreshSchedule();
+            }
+          })
+        }
+
+        TabContent() {
+          LifeView({
+            lifeData: this.lifeData,
+            topSafeHeight: this.topSafeHeight,
+            bottomInsetHeight: this.getBottomContentInset(),
+            liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+            isRefreshing: this.isSyncingUtility,
+            statusTip: this.utilityStatusText,
+            elecAlertThreshold: this.appConfig.elecAlertThreshold,
+            waterAlertThreshold: this.appConfig.waterAlertThreshold,
+            onRefreshRequest: () => {
+              this.handleRefreshUtility();
+            },
+            onOpenDormPicker: () => {
+              this.handleOpenDormPicker();
+            }
+          })
+        }
+
+        TabContent() {
+          ExamsView({
+            exams: this.mySchedule.exams,
+            grades: this.mySchedule.grades,
+            topSafeHeight: this.topSafeHeight,
+            bottomInsetHeight: this.getBottomContentInset(),
+            liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+            isSyncing: this.isSyncingAcademic,
+            syncTip: this.academicStatusText,
+            isMockData: this.mySchedule.isMock === true,
+            onRefreshRequest: () => {
+              this.handleRefreshAcademic();
+            }
+          })
+        }
+
+        TabContent() {
+          SettingsView({
+            config: this.appConfig,
+            isLoggedIn: this.isLoggedIn,
+            semesterStartDate: this.mySchedule.semester.startDate,
+            courseCount: this.mySchedule.courses.length,
+            dormName: this.lifeData.utility.dormName,
+            isSyncing: this.isSyncingSchedule || this.isSyncingPartner || this.isSyncingUtility,
+            syncStatusText: this.settingsStatusText,
+            topSafeHeight: this.topSafeHeight,
+            bottomInsetHeight: this.getBottomContentInset(),
+            onOpenCampusLogin: () => {
+              this.showLoginSheet = true;
+            },
+            onFullSyncSchool: () => {
+              this.handleFullSyncSchool();
+            },
+            onLogoutCampus: () => {
+              this.handleLogoutCampus();
+            },
+            onCreateShareCode: () => {
+              this.handleCreateShareCode();
+            },
+            onPushPartnerSync: () => {
+              this.handlePushPartnerSync();
+            },
+            onBindPartnerCode: (code: string) => {
+              this.handleBindPartnerCode(code);
+            },
+            onRefreshUtility: () => {
+              this.handleRefreshUtility();
+            },
+            onOpenDormPicker: () => {
+              this.handleOpenDormPicker();
+            },
+            onUpdateConfig: (updated: DriftAppConfig) => {
+              this.handleSaveConfig(updated);
+            },
+            onUpdateSemesterStart: (newDate: string) => {
+              this.handleUpdateSemesterStart(newDate);
+            },
+            onResetMockSchedule: () => {
+              const demo: ScheduleData = createMockScheduleData();
+              this.mySchedule = demo;
+              this.store.saveScheduleCache(demo);
+              this.settingsStatusText = '已恢复内置示例数据';
+            }
+          })
+        }
+      }
+      .barHeight(0)
+      .scrollable(false)
+      .width('100%')
+      .height('100%')
+      .onChange((index: number) => {
+        this.currentTabIndex = index;
+        this.hoveredTabIndex = index;
+        if (this.isLoggedIn) {
+          if (index === 1 && this.lifeData.isMock === true && !this.isSyncingUtility) {
+            this.handleRefreshUtility();
+          } else if (
+            index === 2 &&
+            (this.mySchedule.isMock === true ||
+              (this.mySchedule.exams.length === 0 && this.mySchedule.grades.length === 0 && this.academicStatusText.length === 0)) &&
+            !this.isSyncingAcademic
+          ) {
+            this.handleRefreshAcademic();
+          }
+        }
+      })
+
+      // 4. 底部居中悬浮真·液态玻璃胶囊导航栏
+      this.buildFloatingCapsuleBar()
+
+      // 5. 独立半模态锚点：避免在同一组件节点链式挂载两个 bindSheet 导致前者被覆盖
+      Column()
+        .width(0)
+        .height(0)
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.showDormPickerSheet, this.buildDormPickerSheet(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Color.Transparent,
+          blurStyle: BlurStyle.Regular,
+          onDisappear: () => {
+            this.showDormPickerSheet = false;
+          }
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .bindSheet($$this.showLoginSheet, this.buildLoginSheet(), {
+      height: SheetSize.FIT_CONTENT,
+      dragBar: true,
+      showClose: false,
+      backgroundColor: Color.Transparent,
+      blurStyle: BlurStyle.Regular,
+      onDisappear: () => {
+        this.showLoginSheet = false;
+      }
+    })
+  }
+}

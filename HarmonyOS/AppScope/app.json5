@@ -1,0 +1,11 @@
+{
+  "app": {
+    "bundleName": "top.starbase401.drift",
+    "vendor": "example",
+    "versionCode": 1020100,
+    "versionName": "1.2.1",
+    "buildVersion": "1",
+    "icon": "$media:layered_image",
+    "label": "$string:app_name"
+  }
+}

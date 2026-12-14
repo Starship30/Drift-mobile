@@ -1,0 +1,16 @@
+# Xcode / XcodeGen generated project
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+debug/
+*.ipa
+*.dSYM.zip
+*.dSYM
+__pycache__/
+
+# User & OS files
+xcuserdata/
+.DS_Store
+*.swp
+*~.nib

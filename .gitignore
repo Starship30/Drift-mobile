@@ -1,0 +1,82 @@
+# ============================================================
+# Drift Monorepo Unified .gitignore (Android / iOS / HarmonyOS)
+# ============================================================
+
+# --- OS & Editor ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+*.iml
+
+# --- Secrets, Keystores, Captures & Build Artifacts ---
+*.keystore
+*.jks
+*.p12
+*.cer
+*.mobileprovision
+*.har
+*.apk
+*.aab
+*.ipa
+*.hap
+*.hsp
+*.app
+dist/
+local.properties
+.env
+.env.*
+!.env.example
+
+# --- Android ---
+Android/.gradle/
+Android/build/
+Android/app/build/
+Android/app/release/
+Android/.cxx/
+Android/captures/
+Android/.externalNativeBuild/
+Android/local.properties
+Android/signing/*.keystore
+Android/signing/*.jks
+Android/cloudflare-worker/node_modules/
+Android/cloudflare-worker/.wrangler/
+
+# --- iOS ---
+iOS/Pods/
+iOS/DerivedData/
+iOS/build/
+iOS/.build/
+iOS/**/*.xcodeproj/xcuserdata/
+iOS/**/*.xcodeproj/project.xcworkspace/xcuserdata/
+iOS/**/*.xcworkspace/xcuserdata/
+iOS/**/xcuserdata/
+iOS/*.xcarchive
+iOS/*.ipa
+iOS/*.dSYM.zip
+iOS/*.dSYM
+
+# --- HarmonyOS (DevEco Studio / Hvigor) ---
+HarmonyOS/.hvigor/
+HarmonyOS/hvigor/
+HarmonyOS/oh_modules/
+HarmonyOS/*/oh_modules/
+HarmonyOS/build/
+HarmonyOS/*/build/
+HarmonyOS/.preview/
+HarmonyOS/*/.preview/
+HarmonyOS/.cxx/
+HarmonyOS/*/.cxx/
+HarmonyOS/.test/
+HarmonyOS/local.properties
+HarmonyOS/node_modules/
+HarmonyOS/entry/src/main/ets/generated/
