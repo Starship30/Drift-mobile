@@ -1,0 +1,101 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'iOS/**'
+      - '.github/workflows/build-ipa.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'iOS/**'
+      - '.github/workflows/build-ipa.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA (iOS 16+ / iOS 26 Liquid Glass)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: iOS
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.3 (or latest Xcode 26.x)
+        run: |
+          SELECTED_XCODE=""
+          if [ -d /Applications/Xcode_26.3.app ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.3.app"
+          else
+            SELECTED_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$SELECTED_XCODE" ]; then
+            SELECTED_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          echo "Using $SELECTED_XCODE"
+          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --version
+
+      - name: Test shared app and Widget relay protocol
+        run: |
+          mkdir -p build
+          swiftc -parse-as-library Shared/ShareRelayProtocol.swift tests/ShareRelayProtocolTests.swift -o build/relay-protocol-tests
+          build/relay-protocol-tests
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app & WidgetKit extension
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project DriftSchedule.xcodeproj \
+            -scheme DriftSchedule \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package unsigned .ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DriftSchedule.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/DriftScheduleWidgetExtension.appex"
+
+          rm -rf build/Payload build/PayloadNoWidget build/DriftSchedule-unsigned.ipa build/DriftSchedule-NoWidget-unsigned.ipa
+
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -r -y DriftSchedule-unsigned.ipa Payload)
+
+          mkdir -p build/PayloadNoWidget
+          cp -R "$APP_PATH" build/PayloadNoWidget/
+          rm -rf build/PayloadNoWidget/DriftSchedule.app/PlugIns
+          (cd build/PayloadNoWidget && mkdir -p Payload && mv DriftSchedule.app Payload/ && zip -r -y ../DriftSchedule-NoWidget-unsigned.ipa Payload)
+
+          ls -lh build/*.ipa
+
+      - name: Upload unsigned IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriftSchedule-unsigned-ipa
+          path: |
+            iOS/build/DriftSchedule-unsigned.ipa
+            iOS/build/DriftSchedule-NoWidget-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
