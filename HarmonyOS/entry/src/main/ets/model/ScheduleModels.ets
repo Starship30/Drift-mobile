@@ -62,6 +62,7 @@ export interface ExamItem {
   examType?: string;
   remark?: string;
   finished?: boolean;
+  isCustom?: boolean;
 }
 
 export interface GradeItem {
@@ -164,6 +165,7 @@ export interface DriftAppConfig {
   widgetOverlayOpacity: number;
   widgetBlurRadius: number;
   courseColorTheme: string;
+  appearanceMode: string;
   classReminderEnabled: boolean;
   reminderMinutesBefore: number;
   examReminderEnabled: boolean;
@@ -992,6 +994,34 @@ export function getDayOfWeekLabel(dayOfWeek: number): string {
   return '未知';
 }
 
+export function resolveCourseThemeColor(baseColor: string, theme: string, seedText: string): string {
+  if (theme === 'classic' || theme === 'blue') {
+    const blues: string[] = ['#007AFF', '#0A84FF', '#32ADE6', '#2563EB', '#3B82F6', '#0284C7'];
+    let h: number = 0;
+    for (let i = 0; i < seedText.length; i++) {
+      h = (h * 31 + seedText.charCodeAt(i)) % 997;
+    }
+    return blues[Math.abs(h) % blues.length];
+  }
+  if (theme === 'morandi') {
+    const morandi: string[] = ['#7C90A0', '#9E8279', '#8C9B84', '#A68A9E', '#B59B7D', '#7E8F91'];
+    let h: number = 0;
+    for (let i = 0; i < seedText.length; i++) {
+      h = (h * 31 + seedText.charCodeAt(i)) % 997;
+    }
+    return morandi[Math.abs(h) % morandi.length];
+  }
+  if (theme === 'monochrome' || theme === 'mono') {
+    const monos: string[] = ['#475569', '#64748B', '#334155', '#52525B', '#71717A'];
+    let h: number = 0;
+    for (let i = 0; i < seedText.length; i++) {
+      h = (h * 31 + seedText.charCodeAt(i)) % 997;
+    }
+    return monos[Math.abs(h) % monos.length];
+  }
+  return baseColor;
+}
+
 export function createDefaultAppConfig(deviceId: string = 'preview-device'): DriftAppConfig {
   const cfg: DriftAppConfig = {
     pairCode: '',
@@ -1006,6 +1036,7 @@ export function createDefaultAppConfig(deviceId: string = 'preview-device'): Dri
     widgetOverlayOpacity: 0.30,
     widgetBlurRadius: 0,
     courseColorTheme: 'apple',
+    appearanceMode: 'system',
     classReminderEnabled: true,
     reminderMinutesBefore: 15,
     examReminderEnabled: true,

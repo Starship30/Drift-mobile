@@ -549,7 +549,7 @@ export class UtilitySyncClient {
     return items;
   }
 
-  public async fetchAndCache(): Promise<UtilitySyncOutcome> {
+  public async fetchAndCache(strictUtility: boolean = false): Promise<UtilitySyncOutcome> {
     const creds = this.credStore.getCredentials();
     if (!isJwtTokenValid(creds.idToken)) {
       return { success: false, message: '请先在设置中登录校园账号后再刷新水电与校园网' };
@@ -577,6 +577,13 @@ export class UtilitySyncClient {
       const e = err as Error;
       drcomErr = e.message;
       hilog.warn(DOMAIN, TAG, 'DrCOM fetch failed: %{public}s', e.message);
+    }
+
+    if (strictUtility && updatedUtility === null) {
+      return {
+        success: false,
+        message: zhnyErr.length > 0 ? `新宿舍水电查询失败：${zhnyErr}` : '新宿舍水电查询失败，请点击右上角重试'
+      };
     }
 
     if (updatedUtility === null && updatedNetwork === null) {
@@ -611,77 +618,110 @@ export class UtilitySyncClient {
   }
 
   private async fetchZhnyUtility(idToken: string, userNo: string): Promise<DormUtilityInfo> {
-    const sca: ScaSession = await this.exchangeScaToken(idToken);
+    let sca: ScaSession = await this.ensureZhnySession(false);
     const creds = this.credStore.getCredentials();
 
-    let roomIds: string[] = [];
-    let dormLabel: string = creds.customDormLabel;
+    const discoveredNames: Map<string, string> = new Map<string, string>();
+    const discoveredOrder: string[] = [];
+    let autoDormLabel: string = '';
 
-    if (creds.selectedDormRoomId.trim().length > 0) {
-      const parts: string[] = creds.selectedDormRoomId.split(',');
-      for (let i = 0; i < parts.length; i++) {
-        const id: string = parts[i].trim();
-        if (id.length > 0) {
-          roomIds.push(id);
-        }
-      }
-    }
-
-    if (roomIds.length === 0 && userNo.length > 0) {
+    // 与 Android 对齐：先读取学号已绑定房间（既作为默认兜底，也用于切回本人宿舍时秒配空调 room_id）
+    if (userNo.length > 0) {
       const roomPayload: ZhnyRoomRequest = {
         user_number: userNo,
         isHaveAir: true
       };
-      const roomReqBody: string = JSON.stringify(roomPayload);
-      const roomsRaw: string = await this.postZhny(
-        '/cpp/payRecordStudentMobile/getRoomAndStudentDatas',
-        roomReqBody,
-        sca.scaToken,
-        sca.useWebVpn
-      );
-      const roomsJson: ZhnyRoomResponse = JSON.parse(roomsRaw) as ZhnyRoomResponse;
-      if (roomsJson.errcode === 1 && roomsJson.data !== undefined) {
-        for (let i = 0; i < roomsJson.data.length; i++) {
-          const item: ZhnyRoomItem = roomsJson.data[i];
-          const rid: string = item.room_id !== undefined
-            ? `${item.room_id}`
-            : (item.roomId !== undefined ? `${item.roomId}` : '');
-          if (rid.length > 0 && !roomIds.includes(rid)) {
-            roomIds.push(rid);
-          }
-          if (dormLabel.length === 0) {
+      try {
+        const roomsRaw: string = await this.postZhnyJsonWithRetry(
+          '/cpp/payRecordStudentMobile/getRoomAndStudentDatas',
+          JSON.stringify(roomPayload)
+        );
+        sca = { scaToken: this.cachedScaToken, useWebVpn: this.cachedUseWebVpn };
+        const roomsJson: ZhnyRoomResponse = JSON.parse(roomsRaw) as ZhnyRoomResponse;
+        if (roomsJson.errcode === 1 && roomsJson.data !== undefined) {
+          for (let i = 0; i < roomsJson.data.length; i++) {
+            const item: ZhnyRoomItem = roomsJson.data[i];
+            const rid: string = item.room_id !== undefined
+              ? `${item.room_id}`.trim()
+              : (item.roomId !== undefined ? `${item.roomId}`.trim() : '');
             const area: string = (item.area_name ?? item.areaName ?? item.building_name ?? '').trim();
             const rname: string = (item.room_name ?? item.roomName ?? item.dorm_name ?? '').trim();
-            if (area.length > 0 && rname.length > 0) {
-              dormLabel = `${area} · ${rname}`;
-            } else if (rname.length > 0) {
-              dormLabel = rname;
+            if (rid.length > 0 && rid !== 'null') {
+              if (!discoveredNames.has(rid)) {
+                discoveredOrder.push(rid);
+              }
+              discoveredNames.set(rid, rname);
+            }
+            if (autoDormLabel.length === 0) {
+              if (area.length > 0 && rname.length > 0) {
+                autoDormLabel = `${area} · ${rname}`;
+              } else if (rname.length > 0) {
+                autoDormLabel = rname;
+              }
+            }
+          }
+        }
+      } catch (boundErr) {
+        hilog.warn(DOMAIN, TAG, 'getRoomAndStudentDatas skipped: %{public}s', (boundErr as Error).message);
+      }
+    }
+
+    // 用户手动选择的宿舍始终优先于学号默认绑定宿舍（对齐 Android / iOS）
+    let roomIds: string[] = [];
+    let dormLabel: string = creds.customDormLabel.trim();
+    if (creds.selectedDormRoomId.trim().length > 0) {
+      const parts: string[] = creds.selectedDormRoomId.split(',');
+      for (let i = 0; i < parts.length; i++) {
+        const id: string = parts[i].trim();
+        if (id.length > 0 && !roomIds.includes(id)) {
+          roomIds.push(id);
+        }
+      }
+      // 若手动选中了本人绑定房间中的单个 roomId，自动补齐本人已绑定的空调 roomId
+      if (roomIds.length === 1) {
+        const singleId: string = roomIds[0];
+        const singleName: string = discoveredNames.get(singleId) ?? '';
+        if (singleName.length > 0) {
+          const baseName: string = singleName.replace(/空调$/g, '').trim();
+          for (let i = 0; i < discoveredOrder.length; i++) {
+            const candId: string = discoveredOrder[i];
+            const candName: string = discoveredNames.get(candId) ?? '';
+            if (candId !== singleId && (candName === `${baseName}空调` || candName === baseName)) {
+              roomIds.push(candId);
+              this.credStore.setDormSelection(roomIds.join(','), creds.customDormLabel);
+              break;
             }
           }
         }
       }
+    } else {
+      for (let i = 0; i < discoveredOrder.length; i++) {
+        roomIds.push(discoveredOrder[i]);
+      }
+      if (dormLabel.length === 0) {
+        dormLabel = autoDormLabel;
+      }
     }
 
     if (roomIds.length === 0) {
-      throw new Error('未查询到绑定的宿舍水电表');
+      throw new Error('未查询到绑定的宿舍水电表，请点击左上角选择宿舍');
     }
 
     const balPayload: ZhnyBalanceRequest = {
       roomId: roomIds.join(','),
       state: 1
     };
-    const balBody: string = JSON.stringify(balPayload);
-    const balRaw: string = await this.postZhny(
+    const balRaw: string = await this.postZhnyJsonWithRetry(
       '/cpp/payRecordMobile/getWaterUserInfoByOpenIdDatas',
-      balBody,
-      sca.scaToken,
-      sca.useWebVpn
+      JSON.stringify(balPayload)
     );
+    sca = { scaToken: this.cachedScaToken, useWebVpn: this.cachedUseWebVpn };
     let balJson: ZhnyBalanceResponse = JSON.parse(balRaw) as ZhnyBalanceResponse;
     if (balJson.errcode !== 1 || balJson.data === undefined) {
       throw new Error(balJson.errmsg ?? '获取水电余额失败');
     }
     let meterItems: ZhnyMeterItem[] = balJson.data;
+    hilog.info(DOMAIN, TAG, 'ZHNY query roomIds=%{public}s meters=%{public}d', roomIds.join(','), meterItems.length);
 
     // Auto-resolve separate AC room_id when user manually switched to another dorm (single roomId without AC meter)
     let foundAcInitial: boolean = false;

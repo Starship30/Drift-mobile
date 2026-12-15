@@ -32,6 +32,7 @@ const KEY_BG_BLUR_RADIUS = 'bg_blur_radius';
 const KEY_WIDGET_OVERLAY = 'widget_overlay_opacity';
 const KEY_WIDGET_BLUR = 'widget_blur_radius';
 const KEY_COLOR_THEME = 'course_color_theme';
+const KEY_APPEARANCE_MODE = 'appearance_mode';
 const KEY_REMINDER_MINS = 'reminder_minutes_before';
 const KEY_EXAM_REMINDER = 'exam_reminder_enabled';
 const KEY_UTILITY_ALERT = 'utility_low_balance_alert';
@@ -157,6 +158,7 @@ export class ScheduleStore {
         widgetOverlayOpacity: this.memoryConfig.widgetOverlayOpacity,
         widgetBlurRadius: this.memoryConfig.widgetBlurRadius,
         courseColorTheme: this.memoryConfig.courseColorTheme,
+        appearanceMode: this.memoryConfig.appearanceMode,
         classReminderEnabled: this.memoryConfig.classReminderEnabled,
         reminderMinutesBefore: this.memoryConfig.reminderMinutesBefore,
         examReminderEnabled: this.memoryConfig.examReminderEnabled,
@@ -186,6 +188,7 @@ export class ScheduleStore {
       widgetOverlayOpacity: this.readNumber(KEY_WIDGET_OVERLAY, this.memoryConfig.widgetOverlayOpacity),
       widgetBlurRadius: this.readNumber(KEY_WIDGET_BLUR, this.memoryConfig.widgetBlurRadius),
       courseColorTheme: this.readString(KEY_COLOR_THEME, this.memoryConfig.courseColorTheme),
+      appearanceMode: this.readString(KEY_APPEARANCE_MODE, this.memoryConfig.appearanceMode),
       classReminderEnabled: this.readBoolean(KEY_CLASS_REMINDER, this.memoryConfig.classReminderEnabled),
       reminderMinutesBefore: this.readNumber(KEY_REMINDER_MINS, this.memoryConfig.reminderMinutesBefore),
       examReminderEnabled: this.readBoolean(KEY_EXAM_REMINDER, this.memoryConfig.examReminderEnabled),
@@ -216,6 +219,7 @@ export class ScheduleStore {
       widgetOverlayOpacity: config.widgetOverlayOpacity,
       widgetBlurRadius: config.widgetBlurRadius,
       courseColorTheme: config.courseColorTheme,
+      appearanceMode: config.appearanceMode,
       classReminderEnabled: config.classReminderEnabled,
       reminderMinutesBefore: config.reminderMinutesBefore,
       examReminderEnabled: config.examReminderEnabled,
@@ -247,6 +251,7 @@ export class ScheduleStore {
       this.pref.putSync(KEY_WIDGET_OVERLAY, config.widgetOverlayOpacity);
       this.pref.putSync(KEY_WIDGET_BLUR, config.widgetBlurRadius);
       this.pref.putSync(KEY_COLOR_THEME, config.courseColorTheme);
+      this.pref.putSync(KEY_APPEARANCE_MODE, config.appearanceMode);
       this.pref.putSync(KEY_CLASS_REMINDER, config.classReminderEnabled);
       this.pref.putSync(KEY_REMINDER_MINS, config.reminderMinutesBefore);
       this.pref.putSync(KEY_EXAM_REMINDER, config.examReminderEnabled);

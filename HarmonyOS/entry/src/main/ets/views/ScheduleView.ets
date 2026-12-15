@@ -8,6 +8,7 @@ import {
   getCourseTimeRange,
   getCurrentWeekNumber,
   getWeekDayHeaders,
+  resolveCourseThemeColor,
   ScheduleData,
   SectionTime,
   WeekDayHeader
@@ -286,6 +287,34 @@ export struct ScheduleView {
     })
   }
 
+  private getWeekNumberList(): number[] {
+    const total: number = Math.max(1, this.getActiveSchedule().semester.totalWeeks);
+    const list: number[] = [];
+    for (let w = 1; w <= total; w++) {
+      list.push(w);
+    }
+    return list;
+  }
+
+  private getThemedColor(course: CourseItem): string {
+    return resolveCourseThemeColor(course.colorHex, this.appConfig.courseColorTheme, course.name);
+  }
+
+  @Builder
+  private buildWeekPickerMenu() {
+    Menu() {
+      ForEach(this.getWeekNumberList(), (weekNum: number) => {
+        MenuItem({
+          content: weekNum === this.actualWeek ? `第 ${weekNum} 周（本周）` : `第 ${weekNum} 周`,
+          labelInfo: weekNum === this.currentWeek ? '✓' : ''
+        })
+          .onClick(() => {
+            this.currentWeek = weekNum;
+          })
+      }, (weekNum: number) => `week-jump-${weekNum}`)
+    }
+  }
+
   @Builder
   private buildWeekAndDayStrip() {
     Column({ space: 6 }) {
@@ -293,10 +322,18 @@ export struct ScheduleView {
       Row() {
         Column({ space: 2 }) {
           Row({ space: 7 }) {
-            Text(`第 ${this.currentWeek} 周`)
-              .fontSize(21)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.drift_text_primary'))
+            Row({ space: 4 }) {
+              Text(`第 ${this.currentWeek} 周`)
+                .fontSize(21)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.drift_text_primary'))
+              Text('⌄')
+                .fontSize(15)
+                .fontColor($r('app.color.drift_text_tertiary'))
+                .margin({ bottom: 2 })
+            }
+            .alignItems(VerticalAlign.Center)
+            .bindMenu(this.buildWeekPickerMenu())
 
             if (this.currentWeek === this.actualWeek) {
               Text('本周')
@@ -506,7 +543,7 @@ export struct ScheduleView {
         .width(3.5)
         .height(course.note !== undefined && course.note.length > 0 ? 50 : 38)
         .borderRadius(2)
-        .backgroundColor(course.colorHex)
+        .backgroundColor(this.getThemedColor(course))
 
       // 中间课程详情
       Column({ space: 4 }) {
@@ -652,6 +689,16 @@ export struct ScheduleView {
     .backgroundColor($r('app.color.drift_card_bg'))
   }
 
+  private getGridTitleMaxLines(course: CourseItem): number {
+    const span: number = Math.max(1, course.endSection - course.startSection + 1);
+    const cardHeight: number = span * this.gridRowHeight - 9;
+    const estRoomLines: number = course.location.length > 0
+      ? Math.max(1, Math.ceil((course.location.length + 1) / 5))
+      : 0;
+    const roomReserve: number = estRoomLines > 0 ? (estRoomLines * 10.5 + 2) : 2;
+    return Math.max(1, Math.floor((cardHeight - roomReserve) / 11.5));
+  }
+
   @Builder
   private buildGridCourseCard(course: CourseItem) {
     Column({ space: 1.5 }) {
@@ -660,7 +707,7 @@ export struct ScheduleView {
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.drift_text_primary'))
         .lineHeight(11.5)
-        .maxLines(course.endSection - course.startSection >= 2 ? 4 : 3)
+        .maxLines(this.getGridTitleMaxLines(course))
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
 
@@ -668,10 +715,8 @@ export struct ScheduleView {
         Text(`@${course.location}`)
           .fontSize(8.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor(course.colorHex)
+          .fontColor(this.getThemedColor(course))
           .lineHeight(10.5)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
     }
@@ -682,10 +727,10 @@ export struct ScheduleView {
     .padding({ left: 3.5, right: 3.5, top: 3.5, bottom: 2.5 })
     .borderRadius(7)
     .backgroundBlurStyle(this.appConfig.liquidGlassEnabled ? BlurStyle.Thin : BlurStyle.NONE)
-    .backgroundColor(applyHexAlpha(course.colorHex, '22'))
+    .backgroundColor(applyHexAlpha(this.getThemedColor(course), '22'))
     .border({
       width: 0.7,
-      color: applyHexAlpha(course.colorHex, '50')
+      color: applyHexAlpha(this.getThemedColor(course), '50')
     })
     .onClick(() => {
       this.selectedCourse = course;

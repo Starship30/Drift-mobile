@@ -207,6 +207,41 @@ interface JwSessionPair {
 /**
  * 纯 ArkTS RFC 1321 MD5（专用于韩山师院教务 EAMS 协议 sign 参数校验）
  */
+function cleanExamPlaceName(raw: string): string {
+  const trimmed: string = raw.trim();
+  if (trimmed.length === 0) {
+    return '待公布';
+  }
+  const stripParens = (s: string): string => s.replace(/[（）()]/g, '');
+  const districtPrefix = (norm: string): string | null => {
+    const idx: number = norm.indexOf('区');
+    return idx >= 1 && idx <= 5 ? norm.slice(0, idx + 1) : null;
+  };
+  const tokens: string[] = trimmed.split(/\s+/).filter((t: string) => t.length > 0);
+  const normTokens: string[] = tokens.map(stripParens);
+  const step1: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const nt: string = normTokens[i];
+    const dominated: boolean = normTokens.some((other: string, j: number) => j !== i && other.length > nt.length && other.includes(nt));
+    if (!dominated && !step1.some((existing: string) => stripParens(existing).toLowerCase() === nt.toLowerCase())) {
+      step1.push(tokens[i]);
+    }
+  }
+  const step1Norm: string[] = step1.map(stripParens);
+  const step2: string[] = [];
+  for (let i = 0; i < step1.length; i++) {
+    const nt: string = step1Norm[i];
+    const hasDigit: boolean = /\d/.test(nt);
+    const pref: string | null = !hasDigit ? districtPrefix(nt) : null;
+    if (pref !== null && step1Norm.some((other: string, j: number) => j > i && other.startsWith(pref) && /\d/.test(other))) {
+      continue;
+    }
+    step2.push(step1[i]);
+  }
+  const joined: string = (step2.length > 0 ? step2 : step1).join(' ');
+  return joined.length > 0 ? joined : trimmed;
+}
+
 function leftRotate(x: number, c: number): number {
   return (x << c) | (x >>> (32 - c));
 }
@@ -931,7 +966,7 @@ export class SchoolSyncClient {
             examType: (r.exam_type_name ?? '期末考试').trim(),
             date: (r.date ?? '').trim(),
             timeRange: rangeStr,
-            location: (r.place_name ?? '待公布').trim(),
+            location: cleanExamPlaceName(r.place_name ?? '待公布'),
             seatNumber: seatRaw.length > 0 ? (seatRaw.includes('座位') ? seatRaw : `座位 ${seatRaw}`) : '',
             remark: (r.remark ?? '').trim(),
             finished: r.finished === true || r.finished === 1 || r.finished === 'true'
@@ -998,7 +1033,22 @@ export class SchoolSyncClient {
         };
       }
 
-      const finalExams: ExamItem[] = examsFetched ? exams : (cached.isMock ? [] : cached.exams);
+      const customExams: ExamItem[] = [];
+      for (let i = 0; i < cached.exams.length; i++) {
+        if (cached.exams[i].isCustom === true || cached.exams[i].id.startsWith('custom_')) {
+          customExams.push(cached.exams[i]);
+        }
+      }
+      const syncedExams: ExamItem[] = examsFetched ? exams : (cached.isMock ? [] : cached.exams);
+      const finalExams: ExamItem[] = [];
+      for (let i = 0; i < syncedExams.length; i++) {
+        if (syncedExams[i].isCustom !== true && !syncedExams[i].id.startsWith('custom_')) {
+          finalExams.push(syncedExams[i]);
+        }
+      }
+      for (let i = 0; i < customExams.length; i++) {
+        finalExams.push(customExams[i]);
+      }
       const finalGrades: GradeItem[] = gradesFetched ? grades : (cached.isMock ? [] : cached.grades);
 
       const updatedSchedule: ScheduleData = {

@@ -19,7 +19,7 @@
 
 ## 2. 版本号与发版规范
 
-- **统一语义版本**：`major.minor.patch`（当前 `1.2.1`）。
+- **统一语义版本**：`major.minor.patch`（当前 `1.2.2`）。
 - **Android `versionCode` 公式**：`major * 10000 + minor * 100 + patch`（例如 `1.2.0` → `10200`，`1.2.1` → `10201`），严禁回退到 CI Run Number 或默认值 `2`。
 - **更新清单**：`https://starbase401.top/updates/android.json`（含 `versionName`、`versionCode`、`minSupportedVersionCode`、`changelog`、`apkUrl`、`sha256`）。
 

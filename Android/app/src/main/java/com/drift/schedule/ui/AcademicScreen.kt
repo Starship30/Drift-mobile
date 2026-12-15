@@ -606,20 +606,45 @@ private fun IosExamCountdownCard(
     }
 }
 
-/** Collapses duplicate campus/building prefixes returned by JWXT exam API (e.g. "中区 理科楼 理科楼A105" -> "中区 理科楼A105"). */
+/** Collapses duplicate campus/district/building prefixes returned by JWXT exam API
+ *  (e.g. "南（三）区 南三区教学实验楼 南（三）区教学楼405" -> "南（三）区教学楼405"). */
 private fun deduplicateExamLocation(placeName: String, seatNo: String): String {
+    fun stripParens(s: String): String =
+        s.replace("（", "").replace("）", "").replace("(", "").replace(")", "")
+
+    fun districtPrefix(norm: String): String? {
+        val idx = norm.indexOf('区')
+        return if (idx in 1..5) norm.substring(0, idx + 1) else null
+    }
+
     val tokens = placeName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    val deduped = mutableListOf<String>()
-    for (tok in tokens) {
-        val normTok = tok.replace("（", "(").replace("）", ")")
-        val dominated = tokens.any { other ->
-            other != tok && other.replace("（", "(").replace("）", ")").contains(normTok)
+    val normTokens = tokens.map(::stripParens)
+    val step1 = mutableListOf<String>()
+    for (i in tokens.indices) {
+        val tok = tokens[i]
+        val nt = normTokens[i]
+        val dominated = normTokens.indices.any { j ->
+            j != i && normTokens[j].length > nt.length && normTokens[j].contains(nt)
         }
-        if (!dominated && deduped.none { it.equals(tok, ignoreCase = true) }) {
-            deduped.add(tok)
+        if (!dominated && step1.none { stripParens(it).equals(nt, ignoreCase = true) }) {
+            step1.add(tok)
         }
     }
-    val base = deduped.joinToString(" ").ifBlank { placeName.trim() }
+
+    val step1Norm = step1.map(::stripParens)
+    val step2 = mutableListOf<String>()
+    for (i in step1.indices) {
+        val tok = step1[i]
+        val nt = step1Norm[i]
+        val hasDigit = nt.any { it.isDigit() }
+        val pref = if (!hasDigit) districtPrefix(nt) else null
+        if (pref != null && step1Norm.indices.any { j -> j > i && step1Norm[j].startsWith(pref) && step1Norm[j].any { it.isDigit() } }) {
+            continue
+        }
+        step2.add(tok)
+    }
+
+    val base = (if (step2.isNotEmpty()) step2 else step1).joinToString(" ").ifBlank { placeName.trim() }
     return if (seatNo.isNotBlank()) "$base · 座位 $seatNo" else base
 }
 

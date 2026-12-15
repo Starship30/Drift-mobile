@@ -15,6 +15,8 @@ export struct DormPickerSheet {
   @State selectedBuilding: DormCascadeItem | null = null;
   @State selectedFloor: DormCascadeItem | null = null;
 
+  private buildingsCache: DormCascadeItem[] = [];
+
   onSelectDorm: (roomId: string, label: string) => void = () => {};
   onClose: () => void = () => {};
 
@@ -76,7 +78,9 @@ export struct DormPickerSheet {
     this.isLoading = true;
     this.errorText = '';
     try {
-      this.items = await this.utilityClient.fetchPayBuildings(area.id);
+      const bldgs: DormCascadeItem[] = await this.utilityClient.fetchPayBuildings(area.id);
+      this.buildingsCache = bldgs;
+      this.items = bldgs;
     } catch (err) {
       const e: Error = err as Error;
       this.errorText = e.message.length > 0 ? e.message : '加载楼栋失败';
@@ -141,6 +145,100 @@ export struct DormPickerSheet {
     }
   }
 
+  private normalizeRoomBase(raw: string): string {
+    return raw
+      .replace(/空调末端/g, '')
+      .replace(/空调/g, '')
+      .replace(/[（）()\-\s]/g, '')
+      .trim();
+  }
+
+  private extractDigits(raw: string): string {
+    const matches: RegExpMatchArray | null = raw.match(/\d+/g);
+    return matches !== null ? matches.join('') : '';
+  }
+
+  private async handleRoomSelection(item: DormCascadeItem): Promise<void> {
+    const baseName: string = item.name
+      .replace(/空调末端/g, '')
+      .replace(/空调/g, '')
+      .replace(/（）/g, '')
+      .replace(/\(\)/g, '')
+      .trim();
+    const normBase: string = this.normalizeRoomBase(item.name);
+    const targetDigits: string = this.extractDigits(normBase);
+
+    const labelParts: string[] = [];
+    if (this.selectedArea !== null && this.selectedArea.name.length > 0) {
+      labelParts.push(this.selectedArea.name);
+    }
+    if (this.selectedBuilding !== null && this.selectedBuilding.name.length > 0) {
+      labelParts.push(this.selectedBuilding.name);
+    }
+    labelParts.push(baseName.length > 0 ? baseName : item.name);
+    const fullLabel: string = labelParts.join(' · ');
+
+    // 1. 同楼层房间列表中直接配对空调房（对齐 Android RealDormTreePickerDialog）
+    let partnerId: string = '';
+    for (let i = 0; i < this.items.length; i++) {
+      const cand: DormCascadeItem = this.items[i];
+      if (cand.id === item.id) {
+        continue;
+      }
+      const candIsAc: boolean = cand.name.includes('空调') || item.name.includes('空调');
+      if (!candIsAc) {
+        continue;
+      }
+      const candNorm: string = this.normalizeRoomBase(cand.name);
+      if (candNorm.toLowerCase() === normBase.toLowerCase()) {
+        partnerId = cand.id;
+        break;
+      }
+      if (targetDigits.length > 0 && this.extractDigits(candNorm) === targetDigits) {
+        partnerId = cand.id;
+        break;
+      }
+    }
+
+    // 2. 若同层未命中，检查兄弟空调楼栋（例如「南一C栋空调」）
+    if (partnerId.length === 0 && this.selectedBuilding !== null && this.selectedFloor !== null) {
+      const bldgBase: string = this.selectedBuilding.name.replace(/空调/g, '').trim();
+      let acBldg: DormCascadeItem | null = null;
+      for (let i = 0; i < this.buildingsCache.length; i++) {
+        const b: DormCascadeItem = this.buildingsCache[i];
+        if (b.id !== this.selectedBuilding.id && b.name.includes('空调')) {
+          if (bldgBase.length === 0 || b.name.includes(bldgBase)) {
+            acBldg = b;
+            break;
+          }
+        }
+      }
+      if (acBldg !== null) {
+        this.isLoading = true;
+        try {
+          const siblingRooms: DormCascadeItem[] = await this.utilityClient.fetchPayRooms(acBldg.id, this.selectedFloor.id);
+          for (let i = 0; i < siblingRooms.length; i++) {
+            const cand: DormCascadeItem = siblingRooms[i];
+            const cn: string = this.normalizeRoomBase(cand.name);
+            if (cn.toLowerCase() === normBase.toLowerCase() || (targetDigits.length > 0 && this.extractDigits(cn) === targetDigits)) {
+              partnerId = cand.id;
+              break;
+            }
+          }
+        } catch (_err) {
+          // ignore sibling AC lookup error, fallback to resolveAcPartnerRoomId in fetchZhnyUtility
+        }
+        this.isLoading = false;
+      }
+    }
+
+    const combinedIds: string = partnerId.length > 0 && partnerId !== item.id
+      ? `${item.id},${partnerId}`
+      : item.id;
+    this.onSelectDorm(combinedIds, fullLabel);
+    this.onClose();
+  }
+
   private handleItemTap(item: DormCascadeItem): void {
     if (this.step === 0) {
       this.loadBuildings(item);
@@ -149,10 +247,7 @@ export struct DormPickerSheet {
     } else if (this.step === 2) {
       this.loadRooms(item);
     } else {
-      const areaPrefix: string = this.selectedArea !== null ? this.selectedArea.name : '';
-      const label: string = areaPrefix.length > 0 ? `${areaPrefix} · ${item.name}` : item.name;
-      this.onSelectDorm(item.id, label);
-      this.onClose();
+      this.handleRoomSelection(item);
     }
   }
 

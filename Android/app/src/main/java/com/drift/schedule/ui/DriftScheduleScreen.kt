@@ -2659,46 +2659,59 @@ private fun WeekGridScheduleCard(
                                         .background(accent)
                                 )
                                 Spacer(modifier = Modifier.width(2.5.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                val innerHeightDp = (blockHeight.value - 6f).coerceAtLeast(14f)
+                                val titleLineHeightSp = if (isTight) 10.5f else 11.5f
+                                val roomLineHeightSp = if (isTight) 8.5f else 9.5f
+                                val showRoom = event.room.isNotBlank()
+                                val overlapPartner = partnerDayEvents.getOrElse(colIndex) { emptyList() }
+                                    .firstOrNull { p -> p.start.isBefore(event.end) && p.end.isAfter(event.start) }
+                                val titleMaxLines = ((innerHeightDp - (if (overlapPartner != null) 10f else 0f)) / titleLineHeightSp)
+                                    .toInt()
+                                    .coerceAtLeast(1)
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
                                     Text(
                                         text = event.title,
                                         color = titleTextColor,
                                         fontSize = if (isTight) 9.sp else 10.sp,
-                                        lineHeight = if (isTight) 10.5.sp else 11.5.sp,
+                                        lineHeight = titleLineHeightSp.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = if (span >= 2) (if (isTight) 2 else 3) else 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        maxLines = titleMaxLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                        if (event.room.isNotBlank() && span >= 2) {
-                                            Spacer(modifier = Modifier.height(1.dp))
-                                            Text(
-                                                text = event.room,
-                                                color = roomTextColor,
-                                                fontSize = if (isTight) 7.5.sp else 8.sp,
-                                                lineHeight = 9.sp,
-                                                maxLines = if (span >= 3) 2 else 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        val overlapPartner = partnerDayEvents.getOrElse(colIndex) { emptyList() }
-                                            .firstOrNull { p -> p.start.isBefore(event.end) && p.end.isAfter(event.start) }
-                                        if (overlapPartner != null) {
-                                            Spacer(modifier = Modifier.height(1.dp))
-                                            val tag = if (overlapPartner.title.trim().equals(event.title.trim(), ignoreCase = true)) {
-                                                "共同"
-                                            } else {
-                                                "$partnerInitial·有课"
-                                            }
-                                            Text(
-                                                text = tag,
-                                                color = partnerTeal,
-                                                fontSize = 7.5.sp,
-                                                lineHeight = 8.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                        }
+                                    if (showRoom) {
+                                        Spacer(modifier = Modifier.height(1.dp))
+                                        Text(
+                                            text = event.room,
+                                            color = roomTextColor,
+                                            fontSize = if (isTight) 7.5.sp else 8.sp,
+                                            lineHeight = roomLineHeightSp.sp,
+                                            softWrap = true,
+                                            maxLines = Int.MAX_VALUE
+                                        )
                                     }
+                                    if (overlapPartner != null) {
+                                        Spacer(modifier = Modifier.height(1.dp))
+                                        val tag = if (overlapPartner.title.trim().equals(event.title.trim(), ignoreCase = true)) {
+                                            "共同"
+                                        } else {
+                                            "$partnerInitial·有课"
+                                        }
+                                        Text(
+                                            text = tag,
+                                            color = partnerTeal,
+                                            fontSize = 7.5.sp,
+                                            lineHeight = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                                 }
                             }
 
@@ -2732,24 +2745,31 @@ private fun WeekGridScheduleCard(
                                             .background(partnerTeal.copy(alpha = 0.8f))
                                     )
                                     Spacer(modifier = Modifier.width(2.5.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    val pInnerHeightDp = (blockHeight.value - 6f).coerceAtLeast(14f)
+                                    val pTitleMaxLines = (pInnerHeightDp / 10.5f).toInt().coerceAtLeast(1)
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    ) {
                                         Text(
                                             text = "$partnerInitial·${pEvent.title}",
                                             color = if (palette.isDark) lerp(partnerTeal, Color.White, 0.45f) else lerp(partnerTeal, Color.Black, 0.35f),
                                             fontSize = if (isTight) 8.5.sp else 9.5.sp,
                                             lineHeight = 10.5.sp,
                                             fontWeight = FontWeight.Medium,
-                                            maxLines = if (span >= 2) 2 else 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            maxLines = pTitleMaxLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (pEvent.room.isNotBlank() && span >= 2) {
+                                        if (pEvent.room.isNotBlank()) {
                                             Text(
                                                 text = pEvent.room,
                                                 color = palette.textSecondary,
                                                 fontSize = 7.sp,
                                                 lineHeight = 8.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = true,
+                                                maxLines = Int.MAX_VALUE
                                             )
                                         }
                                     }

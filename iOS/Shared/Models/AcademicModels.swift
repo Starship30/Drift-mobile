@@ -60,34 +60,63 @@ public struct ExamItem: Codable, Hashable, Identifiable {
         Self.cleanPlaceName(placeName)
     }
 
-    /// Deduplicates repeated campus/district prefixes from JWXT (e.g. "南（三）区 南（三）区教学楼 405" -> "南（三）区教学楼 405").
+    /// Deduplicates repeated campus/district/building prefixes from JWXT
+    /// (e.g. "南（三）区 南三区教学实验楼 南（三）区教学楼405" -> "南（三）区教学楼405").
     public static func cleanPlaceName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return trimmed }
 
-        var cleaned: [String] = []
-        for token in tokens {
-            if let prev = cleaned.last {
-                if prev == token {
-                    continue
-                }
-                // If current token already starts with the previous campus/district prefix (e.g. "南（三）区" + "南（三）区教学楼")
-                if prev.count >= 2 && token.hasPrefix(prev) {
-                    cleaned[cleaned.count - 1] = token
-                    continue
-                }
-            }
-            cleaned.append(token)
+        func stripParens(_ s: String) -> String {
+            s.replacingOccurrences(of: "（", with: "")
+                .replacingOccurrences(of: "）", with: "")
+                .replacingOccurrences(of: "(", with: "")
+                .replacingOccurrences(of: ")", with: "")
         }
-        var joined = cleaned.joined(separator: " ")
-        // Also collapse immediately adjacent duplicate campus prefixes with no space (e.g. "南（三）区南（三）区教学楼")
+
+        func districtPrefix(_ norm: String) -> String? {
+            guard let idx = norm.firstIndex(of: "区") else { return nil }
+            let dist = norm.distance(from: norm.startIndex, to: idx)
+            guard dist >= 1 && dist <= 5 else { return nil }
+            return String(norm[...idx])
+        }
+
+        // Step 1: Drop tokens dominated (strictly contained, ignoring parentheses) by another token
+        var step1: [String] = []
+        let normTokens = tokens.map(stripParens)
+        for (i, tok) in tokens.enumerated() {
+            let nt = normTokens[i]
+            let dominated = normTokens.enumerated().contains { j, other in
+                j != i && other.count > nt.count && other.contains(nt)
+            }
+            if !dominated && !step1.contains(where: { stripParens($0).caseInsensitiveCompare(nt) == .orderedSame }) {
+                step1.append(tok)
+            }
+        }
+
+        // Step 2: When multiple tokens repeat the same district prefix (e.g. "南三区教学实验楼" & "南（三）区教学楼405"),
+        // drop earlier generic building-group tokens that have no room digits if a later same-district token has digits.
+        var step2: [String] = []
+        let step1Norm = step1.map(stripParens)
+        for (i, tok) in step1.enumerated() {
+            let nt = step1Norm[i]
+            let hasDigit = nt.rangeOfCharacter(from: .decimalDigits) != nil
+            if !hasDigit, let pref = districtPrefix(nt) {
+                let supersededByRoom = step1Norm.enumerated().contains { j, other in
+                    j > i && other.hasPrefix(pref) && other.rangeOfCharacter(from: .decimalDigits) != nil
+                }
+                if supersededByRoom { continue }
+            }
+            step2.append(tok)
+        }
+
+        var joined = (step2.isEmpty ? step1 : step2).joined(separator: " ")
         if let regex = try? NSRegularExpression(pattern: #"((?:[^\s]{1,6}区))\s*\1"#) {
             let range = NSRange(joined.startIndex..., in: joined)
             joined = regex.stringByReplacingMatches(in: joined, range: range, withTemplate: "$1")
         }
-        return joined
+        return joined.isEmpty ? trimmed : joined
     }
 
     public var timeRangeLabel: String {

@@ -1,6 +1,8 @@
 import {
   createDefaultAppConfig,
-  DriftAppConfig
+  DEFAULT_SECTION_TIMES,
+  DriftAppConfig,
+  SectionTime
 } from '../model/ScheduleModels';
 
 enum SettingsRoute {
@@ -9,22 +11,158 @@ enum SettingsRoute {
   PARTNER = 'partner',
   UTILITY = 'utility',
   DATA = 'data',
+  SECTION_TIMES = 'section_times',
   APPEARANCE = 'appearance',
   NOTIFICATIONS = 'notifications',
-  ABOUT = 'about'
+  ABOUT = 'about',
+  DISCLAIMER = 'disclaimer'
 }
 
-const COLOR_THEME_KEYS: string[] = ['classic', 'apple', 'morandi', 'monochrome'];
-const COLOR_THEME_LABELS: string[] = ['纯蓝', '柔彩', '莫兰迪', '素墨'];
+const COLOR_THEME_KEYS: string[] = ['apple', 'classic', 'morandi', 'monochrome'];
+const COLOR_THEME_LABELS: string[] = ['柔彩', '纯蓝', '莫兰迪', '素墨'];
+const APPEARANCE_KEYS: string[] = ['system', 'light', 'dark'];
+const APPEARANCE_LABELS: string[] = ['跟随系统', '浅色模式', '深色模式'];
 const REMINDER_OPTIONS: number[] = [5, 10, 15, 20, 30];
+
+@Component
+struct SettingsNavRow {
+  @Prop iconRes: Resource = $r('sys.symbol.gearshape');
+  @Prop iconBg: string = '#8E8E93';
+  @Prop isCircle: boolean = false;
+  @Prop title: string = '';
+  @Prop trailing: string = '';
+  onTap: () => void = () => {};
+
+  build() {
+    Row({ space: 12 }) {
+      Column() {
+        SymbolGlyph(this.iconRes)
+          .fontSize(15)
+          .fontColor(['#FFFFFF'])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+      }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .width(28)
+      .height(28)
+      .borderRadius(this.isCircle ? 14 : 7)
+      .backgroundColor(this.iconBg)
+
+      Text(this.title)
+        .fontSize(15)
+        .fontColor($r('app.color.drift_text_primary'))
+        .layoutWeight(1)
+
+      Text(this.trailing)
+        .fontSize(13.5)
+        .fontColor($r('app.color.drift_text_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 150 })
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('app.color.drift_text_tertiary')])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+    }
+    .width('100%')
+    .padding({ top: 13, bottom: 13 })
+    .onClick(() => {
+      this.onTap();
+    })
+  }
+}
+
+@Component
+struct SettingsInfoRow {
+  @Prop label: string = '';
+  @Prop value: string = '';
+  @Prop showChevron: boolean = false;
+  onTap: () => void = () => {};
+
+  build() {
+    Row({ space: 6 }) {
+      Text(this.label)
+        .fontSize(14.5)
+        .fontColor($r('app.color.drift_text_primary'))
+      Blank()
+      Text(this.value)
+        .fontSize(14)
+        .fontColor($r('app.color.drift_text_secondary'))
+      if (this.showChevron) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('app.color.drift_text_tertiary')])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+      }
+    }
+    .width('100%')
+    .padding({ top: 13, bottom: 13 })
+    .onClick(() => {
+      this.onTap();
+    })
+  }
+}
+
+@Component
+struct SettingsActionRow {
+  @Prop icon: string = '';
+  @Prop label: string = '';
+  @Prop isDestructive: boolean = false;
+  onTap: () => void = () => {};
+
+  build() {
+    Row({ space: 10 }) {
+      if (this.icon.length > 0) {
+        Text(this.icon)
+          .fontSize(15)
+          .fontColor(this.isDestructive ? $r('app.color.drift_danger') : $r('app.color.drift_accent'))
+      }
+      Text(this.label)
+        .fontSize(14.5)
+        .fontColor(this.isDestructive ? $r('app.color.drift_danger') : $r('app.color.drift_accent'))
+    }
+    .width('100%')
+    .padding({ top: 13, bottom: 13 })
+    .onClick(() => {
+      this.onTap();
+    })
+  }
+}
+
+@Component
+struct SettingsToggleRow {
+  @Prop label: string = '';
+  @Prop isOn: boolean = false;
+  onChange: (val: boolean) => void = () => {};
+
+  build() {
+    Row() {
+      Text(this.label)
+        .fontSize(14.5)
+        .fontColor($r('app.color.drift_text_primary'))
+        .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.isOn })
+        .selectedColor($r('app.color.drift_success'))
+        .onChange((checked: boolean) => {
+          this.onChange(checked);
+        })
+    }
+    .width('100%')
+    .padding({ top: 10, bottom: 10 })
+  }
+}
 
 @Component
 export struct SettingsView {
   @Prop config: DriftAppConfig = createDefaultAppConfig();
   @Prop isLoggedIn: boolean = false;
+  @Prop semesterCode: string = '2026-2027-1';
   @Prop semesterStartDate: string = '2026-09-07';
   @Prop courseCount: number = 10;
   @Prop dormName: string = '清风苑 3 栋 · 512';
+  @Prop hasCustomDorm: boolean = false;
   @Prop isSyncing: boolean = false;
   @Prop syncStatusText: string = '';
   @Prop topSafeHeight: number = 0;
@@ -34,6 +172,8 @@ export struct SettingsView {
   @State pairCodeDraft: string = '';
   @State partnerCodeDraft: string = '';
   @State relayUrlDraft: string = '';
+  @State jsonImportDraft: string = '';
+  @State showJsonImportBox: boolean = false;
   @State widgetPreviewSize: number = 1; // 0 = 2x2, 1 = 2x4, 2 = 4x4
   @State feedbackBanner: string = '';
 
@@ -45,6 +185,9 @@ export struct SettingsView {
   onBindPartnerCode: (code: string) => void = () => {};
   onRefreshUtility: () => void = () => {};
   onOpenDormPicker: () => void = () => {};
+  onResetDormSelection: () => void = () => {};
+  onExportScheduleJson: () => void = () => {};
+  onImportScheduleJson: (rawJson: string) => boolean = () => false;
   onUpdateConfig: (updated: DriftAppConfig) => void = () => {};
   onUpdateSemesterStart: (newDate: string) => void = () => {};
   onResetMockSchedule: () => void = () => {};
@@ -69,6 +212,7 @@ export struct SettingsView {
       widgetOverlayOpacity: this.config.widgetOverlayOpacity,
       widgetBlurRadius: this.config.widgetBlurRadius,
       courseColorTheme: this.config.courseColorTheme,
+      appearanceMode: this.config.appearanceMode,
       classReminderEnabled: this.config.classReminderEnabled,
       reminderMinutesBefore: this.config.reminderMinutesBefore,
       examReminderEnabled: this.config.examReminderEnabled,
@@ -101,25 +245,52 @@ export struct SettingsView {
     return `${this.config.schoolName} · 未登录（点击登录同步真实课表）`;
   }
 
+  private getAppearanceModeLabel(): string {
+    const idx: number = APPEARANCE_KEYS.indexOf(this.config.appearanceMode);
+    return idx >= 0 ? APPEARANCE_LABELS[idx] : '跟随系统';
+  }
+
+  private setAppearanceMode(mode: string): void {
+    const next: DriftAppConfig = this.cloneConfig();
+    next.appearanceMode = mode;
+    this.onUpdateConfig(next);
+  }
+
   private getColorThemeLabel(): string {
     const idx: number = COLOR_THEME_KEYS.indexOf(this.config.courseColorTheme);
-    return idx >= 0 ? COLOR_THEME_LABELS[idx] : '纯蓝';
+    return idx >= 0 ? COLOR_THEME_LABELS[idx] : '柔彩';
   }
 
-  private cycleColorTheme(): void {
-    const idx: number = COLOR_THEME_KEYS.indexOf(this.config.courseColorTheme);
-    const nextIdx: number = (idx + 1) % COLOR_THEME_KEYS.length;
+  private setColorTheme(themeKey: string): void {
     const next: DriftAppConfig = this.cloneConfig();
-    next.courseColorTheme = COLOR_THEME_KEYS[nextIdx];
+    next.courseColorTheme = themeKey;
     this.onUpdateConfig(next);
   }
 
-  private cycleReminderMinutes(): void {
-    const idx: number = REMINDER_OPTIONS.indexOf(this.config.reminderMinutesBefore);
-    const nextIdx: number = (idx + 1) % REMINDER_OPTIONS.length;
+  private setReminderMinutes(mins: number): void {
     const next: DriftAppConfig = this.cloneConfig();
-    next.reminderMinutesBefore = REMINDER_OPTIONS[nextIdx];
+    next.reminderMinutesBefore = mins;
     this.onUpdateConfig(next);
+  }
+
+  private getParentRoute(): SettingsRoute {
+    if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+      return SettingsRoute.DATA;
+    }
+    if (this.currentRoute === SettingsRoute.DISCLAIMER) {
+      return SettingsRoute.ABOUT;
+    }
+    return SettingsRoute.ROOT;
+  }
+
+  private getBackLabel(): string {
+    if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+      return '课表';
+    }
+    if (this.currentRoute === SettingsRoute.DISCLAIMER) {
+      return '关于';
+    }
+    return '设置';
   }
 
   private shiftSemesterStart(deltaDays: number): void {
@@ -152,6 +323,9 @@ export struct SettingsView {
     if (this.currentRoute === SettingsRoute.DATA) {
       return '课表与数据';
     }
+    if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+      return '作息时间表';
+    }
     if (this.currentRoute === SettingsRoute.APPEARANCE) {
       return '外观与小组件';
     }
@@ -160,6 +334,9 @@ export struct SettingsView {
     }
     if (this.currentRoute === SettingsRoute.ABOUT) {
       return '关于与反馈';
+    }
+    if (this.currentRoute === SettingsRoute.DISCLAIMER) {
+      return '免责声明';
     }
     return '设置';
   }
@@ -173,7 +350,7 @@ export struct SettingsView {
             .fontSize(16)
             .fontColor([$r('app.color.drift_accent')])
             .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          Text('设置')
+          Text(this.getBackLabel())
             .fontSize(15)
             .fontColor($r('app.color.drift_accent'))
         }
@@ -181,7 +358,7 @@ export struct SettingsView {
         .width(68)
         .onClick(() => {
           this.feedbackBanner = '';
-          this.currentRoute = SettingsRoute.ROOT;
+          this.currentRoute = this.getParentRoute();
         })
       } else {
         Row().width(68)
@@ -253,99 +430,48 @@ export struct SettingsView {
   }
 
   @Builder
-  private buildRootRow(
-    iconRes: Resource,
-    iconBg: string,
-    isCircle: boolean,
-    title: string,
-    trailing: string,
-    onTap: () => void
-  ) {
-    Row({ space: 12 }) {
-      Column() {
-        SymbolGlyph(iconRes)
-          .fontSize(15)
-          .fontColor(['#FFFFFF'])
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-      }
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .width(28)
-      .height(28)
-      .borderRadius(isCircle ? 14 : 7)
-      .backgroundColor(iconBg)
-
-      Text(title)
-        .fontSize(15)
-        .fontColor($r('app.color.drift_text_primary'))
-        .layoutWeight(1)
-
-      Text(trailing)
-        .fontSize(13.5)
-        .fontColor($r('app.color.drift_text_secondary'))
-
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(13)
-        .fontColor([$r('app.color.drift_text_tertiary')])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-    }
-    .width('100%')
-    .padding({ top: 13, bottom: 13 })
-    .onClick(() => {
-      onTap();
-    })
-  }
-
-  @Builder
-  private buildInfoRow(label: string, value: string) {
-    Row() {
-      Text(label)
-        .fontSize(14.5)
-        .fontColor($r('app.color.drift_text_primary'))
-      Blank()
-      Text(value)
-        .fontSize(14)
-        .fontColor($r('app.color.drift_text_secondary'))
-    }
-    .width('100%')
-    .padding({ top: 13, bottom: 13 })
-  }
-
-  @Builder
-  private buildBlueActionRow(icon: string, label: string, onTap: () => void) {
-    Row({ space: 10 }) {
-      if (icon.length > 0) {
-        Text(icon)
-          .fontSize(15)
-          .fontColor($r('app.color.drift_accent'))
-      }
-      Text(label)
-        .fontSize(14.5)
-        .fontColor($r('app.color.drift_accent'))
-    }
-    .width('100%')
-    .padding({ top: 13, bottom: 13 })
-    .onClick(() => {
-      onTap();
-    })
-  }
-
-  @Builder
-  private buildToggleRow(label: string, isOn: boolean, onChange: (val: boolean) => void) {
-    Row() {
-      Text(label)
-        .fontSize(14.5)
-        .fontColor($r('app.color.drift_text_primary'))
-        .layoutWeight(1)
-
-      Toggle({ type: ToggleType.Switch, isOn: isOn })
-        .selectedColor($r('app.color.drift_success'))
-        .onChange((checked: boolean) => {
-          onChange(checked);
+  private buildAppearanceModeMenu() {
+    Menu() {
+      ForEach(APPEARANCE_KEYS, (key: string, idx: number) => {
+        MenuItem({
+          content: APPEARANCE_LABELS[idx],
+          labelInfo: this.config.appearanceMode === key ? '✓' : ''
         })
+          .onClick(() => {
+            this.setAppearanceMode(key);
+          })
+      }, (key: string) => `appear-menu-${key}`)
     }
-    .width('100%')
-    .padding({ top: 10, bottom: 10 })
+  }
+
+  @Builder
+  private buildColorThemeMenu() {
+    Menu() {
+      ForEach(COLOR_THEME_KEYS, (key: string, idx: number) => {
+        MenuItem({
+          content: COLOR_THEME_LABELS[idx],
+          labelInfo: this.config.courseColorTheme === key ? '✓' : ''
+        })
+          .onClick(() => {
+            this.setColorTheme(key);
+          })
+      }, (key: string) => `theme-menu-${key}`)
+    }
+  }
+
+  @Builder
+  private buildReminderMenu() {
+    Menu() {
+      ForEach(REMINDER_OPTIONS, (mins: number) => {
+        MenuItem({
+          content: `课前 ${mins} 分钟`,
+          labelInfo: this.config.reminderMinutesBefore === mins ? '✓' : ''
+        })
+          .onClick(() => {
+            this.setReminderMinutes(mins);
+          })
+      }, (mins: number) => `rem-menu-${mins}`)
+    }
   }
 
   // ===== 0. 设置首页 =====
@@ -399,16 +525,16 @@ export struct SettingsView {
 
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
 
-        this.buildRootRow(
-          $r('sys.symbol.person_2_fill'),
-          '#FF2D55',
-          true,
-          '双人课表',
-          this.config.partnerPairCode.length > 0 ? '已绑定' : '未绑定',
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.person_2_fill'),
+          iconBg: '#FF2D55',
+          isCircle: true,
+          title: '双人课表',
+          trailing: this.config.partnerPairCode.length > 0 ? '已绑定' : '未绑定',
+          onTap: () => {
             this.currentRoute = SettingsRoute.PARTNER;
           }
-        )
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -418,29 +544,29 @@ export struct SettingsView {
 
       // Group 2: 宿舍水电与网费 + 课表与数据
       Column() {
-        this.buildRootRow(
-          $r('sys.symbol.bolt_fill'),
-          '#FF9500',
-          false,
-          '宿舍水电与网费',
-          this.dormName,
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.bolt_fill'),
+          iconBg: '#FF9500',
+          isCircle: false,
+          title: '宿舍水电与网费',
+          trailing: this.dormName,
+          onTap: () => {
             this.currentRoute = SettingsRoute.UTILITY;
           }
-        )
+        })
 
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
 
-        this.buildRootRow(
-          $r('sys.symbol.arrow_2_circlepath'),
-          '#32ADE6',
-          false,
-          '课表与数据',
-          `${this.courseCount} 组课程`,
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.arrow_2_circlepath'),
+          iconBg: '#32ADE6',
+          isCircle: false,
+          title: '课表与数据',
+          trailing: `${this.courseCount} 组课程`,
+          onTap: () => {
             this.currentRoute = SettingsRoute.DATA;
           }
-        )
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -450,29 +576,29 @@ export struct SettingsView {
 
       // Group 3: 外观与小组件 + 通知与提醒
       Column() {
-        this.buildRootRow(
-          $r('sys.symbol.paintbrush_fill'),
-          '#AF52DE',
-          false,
-          '外观与小组件',
-          this.config.liquidGlassEnabled ? '液态玻璃' : '极简纯色',
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.paintbrush_fill'),
+          iconBg: '#AF52DE',
+          isCircle: false,
+          title: '外观与小组件',
+          trailing: this.config.liquidGlassEnabled ? '液态玻璃' : '极简纯色',
+          onTap: () => {
             this.currentRoute = SettingsRoute.APPEARANCE;
           }
-        )
+        })
 
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
 
-        this.buildRootRow(
-          $r('sys.symbol.bell_fill'),
-          '#FF3B30',
-          false,
-          '通知与提醒',
-          this.config.classReminderEnabled ? `课前 ${this.config.reminderMinutesBefore} 分` : '已关闭',
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.bell_fill'),
+          iconBg: '#FF3B30',
+          isCircle: false,
+          title: '通知与提醒',
+          trailing: this.config.classReminderEnabled ? `课前 ${this.config.reminderMinutesBefore} 分` : '已关闭',
+          onTap: () => {
             this.currentRoute = SettingsRoute.NOTIFICATIONS;
           }
-        )
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -482,16 +608,16 @@ export struct SettingsView {
 
       // Group 4: 关于与反馈
       Column() {
-        this.buildRootRow(
-          $r('sys.symbol.gearshape'),
-          '#8E8E93',
-          false,
-          '关于与反馈',
-          'v1.0.0',
-          () => {
+        SettingsNavRow({
+          iconRes: $r('sys.symbol.gearshape'),
+          iconBg: '#8E8E93',
+          isCircle: false,
+          title: '关于与反馈',
+          trailing: 'v1.2.2',
+          onTap: () => {
             this.currentRoute = SettingsRoute.ABOUT;
           }
-        )
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -538,14 +664,22 @@ export struct SettingsView {
 
       this.buildSectionLabel('账号与同步')
       Column() {
-        this.buildBlueActionRow('↻', this.isSyncing ? '正在同步整学期数据...' : '全量同步整学期数据', () => {
-          this.feedbackBanner = '';
-          this.onFullSyncSchool();
+        SettingsActionRow({
+          icon: '↻',
+          label: this.isSyncing ? '正在同步整学期数据...' : '全量同步整学期数据',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onFullSyncSchool();
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildBlueActionRow('', this.isLoggedIn ? '切换校园账号' : '立即登录校园账号', () => {
-          this.feedbackBanner = '';
-          this.onOpenCampusLogin();
+        SettingsActionRow({
+          icon: '',
+          label: this.isLoggedIn ? '切换校园账号' : '立即登录校园账号',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onOpenCampusLogin();
+          }
         })
       }
       .width('100%')
@@ -634,14 +768,22 @@ export struct SettingsView {
 
       this.buildSectionLabel('分享我的课表')
       Column() {
-        this.buildBlueActionRow('➤', '生成 6 位分享短码', () => {
-          this.feedbackBanner = '';
-          this.onCreateShareCode();
+        SettingsActionRow({
+          icon: '➤',
+          label: '生成 6 位分享短码',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onCreateShareCode();
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildBlueActionRow('↻', '创建并推送 8 位持久同步码', () => {
-          this.feedbackBanner = '';
-          this.onPushPartnerSync();
+        SettingsActionRow({
+          icon: '↻',
+          label: '创建并推送 8 位持久同步码',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onPushPartnerSync();
+          }
         })
       }
       .width('100%')
@@ -664,9 +806,13 @@ export struct SettingsView {
 
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
 
-        this.buildBlueActionRow('', '导入 / 绑定对方课表', () => {
-          this.feedbackBanner = '';
-          this.onBindPartnerCode(this.partnerCodeDraft.trim());
+        SettingsActionRow({
+          icon: '',
+          label: '导入 / 绑定对方课表',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onBindPartnerCode(this.partnerCodeDraft.trim());
+          }
         })
       }
       .width('100%')
@@ -727,10 +873,26 @@ export struct SettingsView {
           this.onOpenDormPicker();
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildBlueActionRow('', '立即刷新水电与校园网', () => {
-          this.feedbackBanner = '';
-          this.onRefreshUtility();
+        SettingsActionRow({
+          icon: '',
+          label: '立即刷新水电与校园网',
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.onRefreshUtility();
+          }
         })
+        if (this.hasCustomDorm) {
+          Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+          SettingsActionRow({
+            icon: '',
+            label: '恢复自动识别本人宿舍',
+            isDestructive: true,
+            onTap: () => {
+              this.feedbackBanner = '';
+              this.onResetDormSelection();
+            }
+          })
+        }
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -740,10 +902,14 @@ export struct SettingsView {
 
       this.buildSectionLabel('低余额提醒阈值')
       Column({ space: 4 }) {
-        this.buildToggleRow('开启低余额本地通知预警', this.config.utilityLowBalanceAlert, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.utilityLowBalanceAlert = checked;
-          this.onUpdateConfig(next);
+        SettingsToggleRow({
+          label: '开启低余额本地通知预警',
+          isOn: this.config.utilityLowBalanceAlert,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.utilityLowBalanceAlert = checked;
+            this.onUpdateConfig(next);
+          }
         })
 
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
@@ -816,17 +982,80 @@ export struct SettingsView {
 
       this.buildSectionLabel('导入与导出')
       Column() {
-        this.buildBlueActionRow('↓', '从文件导入课表 JSON', () => {
-          this.feedbackBanner = '已预留系统文件选择器导入入口';
+        SettingsActionRow({
+          icon: '↓',
+          label: this.showJsonImportBox ? '收起 JSON 导入输入框' : '粘贴导入课表 JSON',
+          onTap: () => {
+            this.showJsonImportBox = !this.showJsonImportBox;
+          }
+        })
+        if (this.showJsonImportBox) {
+          Column({ space: 8 }) {
+            TextArea({
+              text: this.jsonImportDraft,
+              placeholder: '粘贴标准 Drift 课表 JSON 内容...'
+            })
+              .height(110)
+              .fontSize(12.5)
+              .fontColor($r('app.color.drift_text_primary'))
+              .placeholderColor($r('app.color.drift_text_tertiary'))
+              .backgroundColor($r('app.color.drift_card_bg'))
+              .borderRadius(12)
+              .onChange((val: string) => {
+                this.jsonImportDraft = val;
+              })
+
+            Row({ space: 10 }) {
+              Button('取消', { type: ButtonType.Capsule })
+                .height(34)
+                .layoutWeight(1)
+                .fontSize(13)
+                .fontColor($r('app.color.drift_text_secondary'))
+                .backgroundColor($r('app.color.drift_card_bg'))
+                .onClick(() => {
+                  this.showJsonImportBox = false;
+                  this.jsonImportDraft = '';
+                })
+              Button('确认导入', { type: ButtonType.Capsule })
+                .height(34)
+                .layoutWeight(1)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+                .backgroundColor($r('app.color.drift_accent'))
+                .onClick(() => {
+                  const ok: boolean = this.onImportScheduleJson(this.jsonImportDraft);
+                  if (ok) {
+                    this.showJsonImportBox = false;
+                    this.jsonImportDraft = '';
+                    this.feedbackBanner = '课表 JSON 导入成功并已刷新缓存';
+                  } else {
+                    this.feedbackBanner = 'JSON 格式无效，请确认包含 courses 数组';
+                  }
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding({ bottom: 12 })
+        }
+        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+        SettingsActionRow({
+          icon: '↑',
+          label: '复制导出课表 JSON 到剪贴板',
+          onTap: () => {
+            this.onExportScheduleJson();
+            this.feedbackBanner = '已复制标准课表 JSON 到系统剪贴板';
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildBlueActionRow('↑', '导出 / 分享课表 JSON', () => {
-          this.feedbackBanner = '当前缓存路径：filesDir/drift_schedule_cache.json';
-        })
-        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildBlueActionRow('❐', '恢复内置示例课表数据', () => {
-          this.onResetMockSchedule();
-          this.feedbackBanner = '已恢复默认示例课表';
+        SettingsActionRow({
+          icon: '❐',
+          label: '恢复内置示例课表数据',
+          onTap: () => {
+            this.onResetMockSchedule();
+            this.feedbackBanner = '已恢复默认示例课表';
+          }
         })
       }
       .width('100%')
@@ -837,13 +1066,57 @@ export struct SettingsView {
 
       this.buildSectionLabel('本地缓存信息')
       Column() {
-        this.buildInfoRow('课程组数', `${this.courseCount} 组`)
+        SettingsInfoRow({ label: '课程组数', value: `${this.courseCount} 组` })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('学期代码', '2026-2027-1')
+        SettingsInfoRow({ label: '学期代码', value: this.semesterCode.length > 0 ? this.semesterCode : '2026-2027-1' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('手动调整', '无')
+        SettingsInfoRow({ label: '开学日期', value: this.semesterStartDate })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('作息时间表', '官方 12 节 ›')
+        SettingsInfoRow({
+          label: '作息时间表',
+          value: '官方 12 节',
+          showChevron: true,
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.currentRoute = SettingsRoute.SECTION_TIMES;
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .borderRadius(18)
+      .backgroundColor($r('app.color.drift_surface_elevated'))
+      .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+    }
+    .width('100%')
+  }
+
+  // ===== 4.1 二级子页：官方 12 节作息时间表 =====
+  @Builder
+  private buildSectionTimesPage() {
+    Column({ space: 12 }) {
+      this.buildSectionLabel('韩山师范学院官方 1–12 节作息时间')
+      Column() {
+        ForEach(DEFAULT_SECTION_TIMES, (sec: SectionTime, idx: number) => {
+          Column() {
+            Row() {
+              Text(`第 ${sec.section} 节`)
+                .fontSize(14.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.drift_text_primary'))
+              Blank()
+              Text(`${sec.startTime} – ${sec.endTime}`)
+                .fontSize(14)
+                .fontColor($r('app.color.drift_text_secondary'))
+            }
+            .width('100%')
+            .padding({ top: 12, bottom: 12 })
+
+            if (idx < DEFAULT_SECTION_TIMES.length - 1) {
+              Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+            }
+          }
+        }, (sec: SectionTime) => `sec-time-${sec.section}`)
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -867,12 +1140,28 @@ export struct SettingsView {
 
       this.buildSectionLabel('主题与材质')
       Column() {
-        this.buildInfoRow('外观模式', '跟随系统 ⌄')
+        Row() {
+          Text('外观模式')
+            .fontSize(14.5)
+            .fontColor($r('app.color.drift_text_primary'))
+          Blank()
+          Text(`${this.getAppearanceModeLabel()} ⌄`)
+            .fontSize(14)
+            .fontColor($r('app.color.drift_accent'))
+        }
+        .width('100%')
+        .padding({ top: 13, bottom: 13 })
+        .bindMenu(this.buildAppearanceModeMenu())
+
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildToggleRow('液态玻璃效果', this.config.liquidGlassEnabled, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.liquidGlassEnabled = checked;
-          this.onUpdateConfig(next);
+        SettingsToggleRow({
+          label: '液态玻璃效果',
+          isOn: this.config.liquidGlassEnabled,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.liquidGlassEnabled = checked;
+            this.onUpdateConfig(next);
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
         Row() {
@@ -882,18 +1171,21 @@ export struct SettingsView {
           Blank()
           Text(`${this.getColorThemeLabel()} ⌄`)
             .fontSize(14)
-            .fontColor($r('app.color.drift_text_secondary'))
+            .fontColor($r('app.color.drift_accent'))
         }
         .width('100%')
         .padding({ top: 13, bottom: 13 })
-        .onClick(() => {
-          this.cycleColorTheme();
-        })
+        .bindMenu(this.buildColorThemeMenu())
+
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildToggleRow('周网格显示周末', this.config.showWeekend, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.showWeekend = checked;
-          this.onUpdateConfig(next);
+        SettingsToggleRow({
+          label: '周网格显示周末',
+          isOn: this.config.showWeekend,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.showWeekend = checked;
+            this.onUpdateConfig(next);
+          }
         })
       }
       .width('100%')
@@ -904,15 +1196,15 @@ export struct SettingsView {
 
       this.buildSectionLabel('主页面课表壁纸')
       Column({ space: 4 }) {
-        this.buildBlueActionRow(
-          '',
-          this.config.customBackgroundUri.length > 0 ? '清除主课表壁纸遮罩' : '从相册选择主课表壁纸（切换演示遮罩）',
-          () => {
+        SettingsActionRow({
+          icon: '',
+          label: this.config.customBackgroundUri.length > 0 ? '清除主课表壁纸遮罩' : '开启主课表暗角遮罩预览',
+          onTap: () => {
             const next: DriftAppConfig = this.cloneConfig();
             next.customBackgroundUri = next.customBackgroundUri.length > 0 ? '' : 'preset_tint';
             this.onUpdateConfig(next);
           }
-        )
+        })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
 
         Column({ space: 2 }) {
@@ -1119,10 +1411,14 @@ export struct SettingsView {
 
       this.buildSectionLabel('提醒开关')
       Column() {
-        this.buildToggleRow('课前提醒', this.config.classReminderEnabled, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.classReminderEnabled = checked;
-          this.onUpdateConfig(next);
+        SettingsToggleRow({
+          label: '课前提醒',
+          isOn: this.config.classReminderEnabled,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.classReminderEnabled = checked;
+            this.onUpdateConfig(next);
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
         Row() {
@@ -1132,24 +1428,30 @@ export struct SettingsView {
           Blank()
           Text(`课前 ${this.config.reminderMinutesBefore} 分钟 ⌄`)
             .fontSize(14)
-            .fontColor($r('app.color.drift_text_secondary'))
+            .fontColor($r('app.color.drift_accent'))
         }
         .width('100%')
         .padding({ top: 13, bottom: 13 })
-        .onClick(() => {
-          this.cycleReminderMinutes();
+        .bindMenu(this.buildReminderMenu())
+        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+        SettingsToggleRow({
+          label: '考试倒计时提醒',
+          isOn: this.config.examReminderEnabled,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.examReminderEnabled = checked;
+            this.onUpdateConfig(next);
+          }
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildToggleRow('考试倒计时提醒', this.config.examReminderEnabled, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.examReminderEnabled = checked;
-          this.onUpdateConfig(next);
-        })
-        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildToggleRow('宿舍水电低余额预警', this.config.utilityLowBalanceAlert, (checked: boolean) => {
-          const next: DriftAppConfig = this.cloneConfig();
-          next.utilityLowBalanceAlert = checked;
-          this.onUpdateConfig(next);
+        SettingsToggleRow({
+          label: '宿舍水电低余额预警',
+          isOn: this.config.utilityLowBalanceAlert,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.utilityLowBalanceAlert = checked;
+            this.onUpdateConfig(next);
+          }
         })
       }
       .width('100%')
@@ -1186,13 +1488,13 @@ export struct SettingsView {
 
       this.buildSectionLabel('应用信息')
       Column() {
-        this.buildInfoRow('版本', '1.2.1')
+        SettingsInfoRow({ label: '版本', value: '1.2.2' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('最低系统', 'HarmonyOS NEXT')
+        SettingsInfoRow({ label: '最低系统', value: 'HarmonyOS NEXT' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('包名', 'top.starbase401.drift')
+        SettingsInfoRow({ label: '包名', value: 'top.starbase401.drift' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
-        this.buildInfoRow('云端同步协议', '/api/drift')
+        SettingsInfoRow({ label: '云端同步协议', value: '/api/drift' })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -1242,16 +1544,65 @@ export struct SettingsView {
 
       this.buildSectionLabel('法律与声明')
       Column() {
-        this.buildInfoRow('免责声明', '›')
+        SettingsInfoRow({
+          label: '免责声明',
+          value: '',
+          showChevron: true,
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.currentRoute = SettingsRoute.DISCLAIMER;
+          }
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
       .borderRadius(18)
       .backgroundColor($r('app.color.drift_surface_elevated'))
       .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
-      .onClick(() => {
-        this.feedbackBanner = '本应用仅用于个人校园课表与水电查询辅助展示';
-      })
+    }
+    .width('100%')
+  }
+
+  // ===== 7.1 二级子页：免责声明 =====
+  @Builder
+  private buildDisclaimerPage() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Text('隐私与免责声明')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.drift_text_primary'))
+          .width('100%')
+
+        Text('1. 本应用（Drift）为个人开源校园辅助工具，用于查询与展示个人课表、考试倒计时、成绩总览及宿舍水电网费。')
+          .fontSize(13.5)
+          .lineHeight(20)
+          .fontColor($r('app.color.drift_text_secondary'))
+          .width('100%')
+
+        Text('2. 校园统一认证登录仅在本地直连学校官方认证与教务服务换取临时令牌，不向任何第三方服务器上传您的学号或密码，且不落盘保存明文密码。')
+          .fontSize(13.5)
+          .lineHeight(20)
+          .fontColor($r('app.color.drift_text_secondary'))
+          .width('100%')
+
+        Text('3. 双人/搭子课表云端中转仅在您主动点击「分享/推送」时上传脱敏后的课程时间安排，自动剥离个人备注、调课记录及考试成绩。')
+          .fontSize(13.5)
+          .lineHeight(20)
+          .fontColor($r('app.color.drift_text_secondary'))
+          .width('100%')
+
+        Text('4. 所有数据以学校教务系统与智慧能源官方平台实时公布为准，如遇教务调整请及时点击刷新。')
+          .fontSize(13.5)
+          .lineHeight(20)
+          .fontColor($r('app.color.drift_text_secondary'))
+          .width('100%')
+      }
+      .width('100%')
+      .padding(18)
+      .borderRadius(18)
+      .backgroundColor($r('app.color.drift_surface_elevated'))
+      .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
     }
     .width('100%')
   }
@@ -1282,10 +1633,14 @@ export struct SettingsView {
             this.buildUtilityPage()
           } else if (this.currentRoute === SettingsRoute.DATA) {
             this.buildDataPage()
+          } else if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+            this.buildSectionTimesPage()
           } else if (this.currentRoute === SettingsRoute.APPEARANCE) {
             this.buildAppearancePage()
           } else if (this.currentRoute === SettingsRoute.NOTIFICATIONS) {
             this.buildNotificationsPage()
+          } else if (this.currentRoute === SettingsRoute.DISCLAIMER) {
+            this.buildDisclaimerPage()
           } else {
             this.buildAboutPage()
           }

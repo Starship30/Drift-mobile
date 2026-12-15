@@ -894,18 +894,23 @@ struct ScheduleTabView: View {
                                     )
                                     let hasNote = viewModel.notes.resolve(for: event) != nil
 
+                                    let titleMaxLines = max(1, Int((blockHeight - 10) / 12.5))
+
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(event.title)
                                             .font(.system(size: 10.5, weight: .bold))
                                             .foregroundStyle(accent)
-                                            .lineLimit(span >= 2 ? 4 : 2)
+                                            .lineLimit(titleMaxLines)
                                             .minimumScaleFactor(0.85)
+                                            .layoutPriority(0)
                                         if !event.room.isEmpty {
                                             Text(event.room)
                                                 .font(.system(size: 9))
                                                 .foregroundStyle(.primary.opacity(0.8))
-                                                .lineLimit(2)
+                                                .lineLimit(nil)
                                                 .minimumScaleFactor(0.85)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .layoutPriority(1)
                                         }
                                         Spacer(minLength: 0)
                                         if hasNote || event.rule.isLocallyModified {

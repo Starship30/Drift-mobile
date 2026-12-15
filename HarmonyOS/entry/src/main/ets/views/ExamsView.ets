@@ -27,6 +27,8 @@ export struct ExamsView {
   @State localTip: string = '';
 
   onRefreshRequest: () => void = () => {};
+  onOpenAddExam: () => void = () => {};
+  onDeleteExam: (examId: string) => void = () => {};
 
   private getDisplayTip(): string {
     return this.syncTip.length > 0 ? this.syncTip : this.localTip;
@@ -132,7 +134,8 @@ export struct ExamsView {
           new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.BUTTON, 17)
         )
         .onClick(() => {
-          this.localTip = '手动添加考试功能将在下一阶段接入';
+          this.localTip = '';
+          this.onOpenAddExam();
         })
 
         Blank()
@@ -203,6 +206,17 @@ export struct ExamsView {
   }
 
   @Builder
+  private buildCustomExamMenu(examId: string) {
+    Menu() {
+      MenuItem({ content: '删除该自定义考试' })
+        .contentFontColor($r('app.color.drift_danger'))
+        .onClick(() => {
+          this.onDeleteExam(examId);
+        })
+    }
+  }
+
+  @Builder
   private buildExamCard(exam: ExamItem, isEnded: boolean) {
     Row({ space: 14 }) {
       Column({ space: 7 }) {
@@ -224,6 +238,16 @@ export struct ExamsView {
             .borderRadius(999)
             .backgroundColor(isEnded ? $r('app.color.drift_card_bg') : $r('app.color.drift_accent_soft'))
             .flexShrink(0)
+
+          if (exam.isCustom === true || exam.id.startsWith('custom_')) {
+            Text('···')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.drift_text_tertiary'))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .bindMenu(this.buildCustomExamMenu(exam.id))
+              .flexShrink(0)
+          }
         }
         .alignItems(VerticalAlign.Center)
         .width('100%')
@@ -357,15 +381,24 @@ export struct ExamsView {
     .width('100%')
   }
 
+  private getCurrentGpaSummary(): GpaSummary {
+    return calculateGpaSummary(this.getFilteredGrades());
+  }
+
+  private getCurrentTermLabel(): string {
+    const t: string = this.getEffectiveSelectedTerm();
+    return t.length === 0 ? '全部学期' : t;
+  }
+
   @Builder
-  private buildGpaOverviewCard(summary: GpaSummary, termLabel: string) {
+  private buildGpaOverviewCard() {
     Column({ space: 14 }) {
       Row() {
         Column({ space: 3 }) {
           Text('加权平均绩点 (GPA)')
             .fontSize(12)
             .fontColor($r('app.color.drift_text_secondary'))
-          Text(summary.weightedGpa.toFixed(2))
+          Text(this.getCurrentGpaSummary().weightedGpa.toFixed(2))
             .fontSize(34)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.drift_accent'))
@@ -374,7 +407,7 @@ export struct ExamsView {
 
         Blank()
 
-        Text(termLabel)
+        Text(this.getCurrentTermLabel())
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.drift_text_secondary'))
@@ -393,7 +426,7 @@ export struct ExamsView {
           Text('已修学分')
             .fontSize(11)
             .fontColor($r('app.color.drift_text_tertiary'))
-          Text(summary.totalCredits.toFixed(1))
+          Text(this.getCurrentGpaSummary().totalCredits.toFixed(1))
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.drift_text_primary'))
@@ -405,7 +438,7 @@ export struct ExamsView {
           Text('课程门数')
             .fontSize(11)
             .fontColor($r('app.color.drift_text_tertiary'))
-          Text(`${summary.courseCount} 门`)
+          Text(`${this.getCurrentGpaSummary().courseCount} 门`)
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.drift_text_primary'))
@@ -417,7 +450,7 @@ export struct ExamsView {
           Text('算术均分')
             .fontSize(11)
             .fontColor($r('app.color.drift_text_tertiary'))
-          Text(summary.averageScore.toFixed(1))
+          Text(this.getCurrentGpaSummary().averageScore.toFixed(1))
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.drift_text_primary'))
@@ -541,10 +574,7 @@ export struct ExamsView {
               this.buildTermFilterStrip()
             }
 
-            this.buildGpaOverviewCard(
-              calculateGpaSummary(this.getFilteredGrades()),
-              this.getEffectiveSelectedTerm().length === 0 ? '全部学期' : this.getEffectiveSelectedTerm()
-            )
+            this.buildGpaOverviewCard()
 
             if (this.getFilteredGrades().length === 0) {
               this.buildEmptyCard(

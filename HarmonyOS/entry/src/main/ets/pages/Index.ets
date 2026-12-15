@@ -1,4 +1,6 @@
 import { curves } from '@kit.ArkUI';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import {
   createDefaultAppConfig,
   createMockLifeData,
@@ -6,6 +8,7 @@ import {
   createMockScheduleData,
   DriftAppConfig,
   DriftSyncResult,
+  ExamItem,
   LifeOverviewData,
   ScheduleData,
   SemesterConfig
@@ -29,6 +32,7 @@ import {
 import { LiquidGlassModifier, LiquidGlassVariant } from '../components/LiquidGlassModifier';
 import { CampusLoginSheet } from '../components/CampusLoginSheet';
 import { DormPickerSheet } from '../components/DormPickerSheet';
+import { AddExamSheet } from '../components/AddExamSheet';
 import { ScheduleView } from '../views/ScheduleView';
 import { LifeView } from '../views/LifeView';
 import { ExamsView } from '../views/ExamsView';
@@ -62,6 +66,8 @@ struct Index {
   @State isLoggedIn: boolean = false;
   @State showLoginSheet: boolean = false;
   @State showDormPickerSheet: boolean = false;
+  @State showAddExamSheet: boolean = false;
+  @State hasCustomDorm: boolean = false;
   @State isSyncingSchedule: boolean = false;
   @State isSyncingAcademic: boolean = false;
   @State isSyncingUtility: boolean = false;
@@ -106,6 +112,8 @@ struct Index {
     }
 
     this.appConfig = loadedConfig;
+    this.hasCustomDorm = creds.selectedDormRoomId.trim().length > 0;
+    this.applyAppearanceMode(loadedConfig.appearanceMode);
     this.mySchedule = this.store.loadCachedSchedule();
     this.partnerSchedule = this.store.loadPartnerSchedule();
     this.lifeData = this.store.loadUtilityCache();
@@ -147,6 +155,7 @@ struct Index {
       widgetOverlayOpacity: this.appConfig.widgetOverlayOpacity,
       widgetBlurRadius: this.appConfig.widgetBlurRadius,
       courseColorTheme: this.appConfig.courseColorTheme,
+      appearanceMode: this.appConfig.appearanceMode,
       classReminderEnabled: this.appConfig.classReminderEnabled,
       reminderMinutesBefore: this.appConfig.reminderMinutesBefore,
       examReminderEnabled: this.appConfig.examReminderEnabled,
@@ -163,9 +172,29 @@ struct Index {
     return copy;
   }
 
+  private applyAppearanceMode(mode: string): void {
+    try {
+      const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const appCtx = hostContext.getApplicationContext();
+      if (mode === 'dark') {
+        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      } else if (mode === 'light') {
+        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      } else {
+        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+      }
+    } catch (_err) {
+      // Previewer 环境下静默忽略
+    }
+  }
+
   private async handleSaveConfig(updated: DriftAppConfig): Promise<void> {
+    const modeChanged: boolean = updated.appearanceMode !== this.appConfig.appearanceMode;
     this.appConfig = updated;
     await this.store.saveConfig(updated);
+    if (modeChanged) {
+      this.applyAppearanceMode(updated.appearanceMode);
+    }
   }
 
   private handleUpdateSemesterStart(newDate: string): void {
@@ -348,20 +377,22 @@ struct Index {
   /**
    * 刷新真实智慧能源宿舍水电与 Dr.COM 校园网状态
    */
-  private async handleRefreshUtility(): Promise<void> {
+  private async handleRefreshUtility(forceAfterDormSwitch: boolean = false): Promise<void> {
     if (!this.credStore.isLoggedIn()) {
       this.showLoginSheet = true;
       return;
     }
-    if (this.isSyncingUtility) {
+    if (this.isSyncingUtility && !forceAfterDormSwitch) {
       return;
     }
 
     this.isSyncingUtility = true;
-    this.utilityStatusText = '正在连接智慧能源与校园网...';
-    this.settingsStatusText = '正在刷新宿舍水电与校园网...';
+    if (!forceAfterDormSwitch) {
+      this.utilityStatusText = '正在连接智慧能源与校园网...';
+      this.settingsStatusText = '正在刷新宿舍水电与校园网...';
+    }
 
-    const outcome: UtilitySyncOutcome = await this.utilityClient.fetchAndCache();
+    const outcome: UtilitySyncOutcome = await this.utilityClient.fetchAndCache(forceAfterDormSwitch);
     this.isSyncingUtility = false;
 
     if (outcome.success && outcome.data !== undefined) {
@@ -500,11 +531,138 @@ struct Index {
   }
 
   private handleSelectDorm(roomId: string, label: string): void {
-    this.credStore.setDormSelection(roomId, label);
-    this.utilityClient.clearInMemorySession();
-    this.utilityStatusText = `已切换至 ${label}，正在刷新水电与空调表...`;
+    const cleanRoomId: string = roomId.trim();
+    const cleanLabel: string = label.trim();
+    this.credStore.setDormSelection(cleanRoomId, cleanLabel);
+    this.hasCustomDorm = cleanRoomId.length > 0;
+
+    // 对齐 Android saveDormSelection：切换宿舍后立即清空旧表具余额并更新宿舍名，避免旧宿舍数据残留
+    const clearedUtility: LifeOverviewData = {
+      utility: {
+        dormName: cleanLabel.length > 0 ? cleanLabel : '宿舍水电',
+        lightRemainKwh: 0,
+        lightDailyAvg: 2.5,
+        lightEstimatedDays: 0,
+        acRemainKwh: 0,
+        acDailyAvg: 4.0,
+        acEstimatedDays: 0,
+        waterRemainTon: 0,
+        waterDailyAvg: 0.3,
+        waterEstimatedDays: 0,
+        hasLightMeter: false,
+        hasAcMeter: false,
+        hasWaterMeter: false,
+        lowBalanceWarning: false,
+        updatedAt: '正在查询...'
+      },
+      network: this.lifeData.network,
+      isMock: false
+    };
+    this.lifeData = clearedUtility;
+    this.store.saveUtilityCache(clearedUtility);
+    this.utilityStatusText = `已切换至 ${cleanLabel}，正在查询水电与空调余额...`;
     this.settingsStatusText = this.utilityStatusText;
-    this.handleRefreshUtility();
+    this.handleRefreshUtility(true);
+  }
+
+  private handleResetDormSelection(): void {
+    this.credStore.setDormSelection('', '');
+    this.hasCustomDorm = false;
+    this.utilityStatusText = '已恢复自动识别本人绑定宿舍，正在刷新...';
+    this.settingsStatusText = this.utilityStatusText;
+    this.handleRefreshUtility(true);
+  }
+
+  private handleAddCustomExam(exam: ExamItem): void {
+    const nextExams: ExamItem[] = [];
+    for (let i = 0; i < this.mySchedule.exams.length; i++) {
+      nextExams.push(this.mySchedule.exams[i]);
+    }
+    nextExams.push(exam);
+    const updated: ScheduleData = {
+      version: this.mySchedule.version,
+      updatedAt: Date.now(),
+      semester: this.mySchedule.semester,
+      courses: this.mySchedule.courses,
+      exams: nextExams,
+      grades: this.mySchedule.grades,
+      isMock: false
+    };
+    this.mySchedule = updated;
+    this.store.saveScheduleCache(updated);
+    this.academicStatusText = `已添加考试：${exam.courseName}`;
+  }
+
+  private handleDeleteCustomExam(examId: string): void {
+    const nextExams: ExamItem[] = [];
+    for (let i = 0; i < this.mySchedule.exams.length; i++) {
+      if (this.mySchedule.exams[i].id !== examId) {
+        nextExams.push(this.mySchedule.exams[i]);
+      }
+    }
+    const updated: ScheduleData = {
+      version: this.mySchedule.version,
+      updatedAt: Date.now(),
+      semester: this.mySchedule.semester,
+      courses: this.mySchedule.courses,
+      exams: nextExams,
+      grades: this.mySchedule.grades,
+      isMock: this.mySchedule.isMock
+    };
+    this.mySchedule = updated;
+    this.store.saveScheduleCache(updated);
+    this.academicStatusText = '已删除自定义考试';
+  }
+
+  private handleExportScheduleJson(): void {
+    try {
+      const jsonStr: string = JSON.stringify(this.mySchedule);
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, jsonStr);
+      pasteboard.getSystemPasteboard().setDataSync(data);
+    } catch (_err) {
+      // Previewer 环境下静默降级
+    }
+  }
+
+  private handleImportScheduleJson(rawJson: string): boolean {
+    const trimmed: string = rawJson.trim();
+    if (!trimmed.startsWith('{')) {
+      return false;
+    }
+    try {
+      const parsed: ScheduleData = JSON.parse(trimmed) as ScheduleData;
+      if (parsed.courses === undefined || !Array.isArray(parsed.courses)) {
+        return false;
+      }
+      const imported: ScheduleData = {
+        version: parsed.version !== undefined ? parsed.version : 1,
+        updatedAt: Date.now(),
+        semester: parsed.semester !== undefined ? parsed.semester : this.mySchedule.semester,
+        courses: parsed.courses,
+        exams: parsed.exams !== undefined && Array.isArray(parsed.exams) ? parsed.exams : this.mySchedule.exams,
+        grades: parsed.grades !== undefined && Array.isArray(parsed.grades) ? parsed.grades : this.mySchedule.grades,
+        isMock: false
+      };
+      this.mySchedule = imported;
+      this.store.saveScheduleCache(imported);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  @Builder
+  private buildAddExamSheet() {
+    AddExamSheet({
+      liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+      bottomSafeHeight: Math.max(this.bottomSafeHeight, 20),
+      onConfirm: (exam: ExamItem) => {
+        this.handleAddCustomExam(exam);
+      },
+      onClose: () => {
+        this.showAddExamSheet = false;
+      }
+    })
   }
 
   @Builder
@@ -765,6 +923,12 @@ struct Index {
             isMockData: this.mySchedule.isMock === true,
             onRefreshRequest: () => {
               this.handleRefreshAcademic();
+            },
+            onOpenAddExam: () => {
+              this.showAddExamSheet = true;
+            },
+            onDeleteExam: (examId: string) => {
+              this.handleDeleteCustomExam(examId);
             }
           })
         }
@@ -773,9 +937,11 @@ struct Index {
           SettingsView({
             config: this.appConfig,
             isLoggedIn: this.isLoggedIn,
+            semesterCode: this.mySchedule.semester.semesterCode,
             semesterStartDate: this.mySchedule.semester.startDate,
             courseCount: this.mySchedule.courses.length,
             dormName: this.lifeData.utility.dormName,
+            hasCustomDorm: this.hasCustomDorm,
             isSyncing: this.isSyncingSchedule || this.isSyncingPartner || this.isSyncingUtility,
             syncStatusText: this.settingsStatusText,
             topSafeHeight: this.topSafeHeight,
@@ -803,6 +969,15 @@ struct Index {
             },
             onOpenDormPicker: () => {
               this.handleOpenDormPicker();
+            },
+            onResetDormSelection: () => {
+              this.handleResetDormSelection();
+            },
+            onExportScheduleJson: () => {
+              this.handleExportScheduleJson();
+            },
+            onImportScheduleJson: (rawJson: string): boolean => {
+              return this.handleImportScheduleJson(rawJson);
             },
             onUpdateConfig: (updated: DriftAppConfig) => {
               this.handleSaveConfig(updated);
@@ -856,6 +1031,21 @@ struct Index {
           blurStyle: BlurStyle.Regular,
           onDisappear: () => {
             this.showDormPickerSheet = false;
+          }
+        })
+
+      Column()
+        .width(0)
+        .height(0)
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.showAddExamSheet, this.buildAddExamSheet(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Color.Transparent,
+          blurStyle: BlurStyle.Regular,
+          onDisappear: () => {
+            this.showAddExamSheet = false;
           }
         })
     }
