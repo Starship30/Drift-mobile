@@ -202,7 +202,7 @@ struct SettingsTabView: View {
                             icon: "gearshape.fill",
                             color: .gray,
                             title: "关于与反馈",
-                            value: "v1.0.0"
+                            value: "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.2")"
                         )
                     }
                 }
@@ -1451,7 +1451,7 @@ private struct AboutSettingsView: View {
             .listRowBackground(rowBg)
 
             Section("应用信息") {
-                LabeledContent("版本", value: "1.0.0")
+                LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.2")
                 LabeledContent("最低系统", value: "iOS 16.0")
                 LabeledContent("App Group", value: SharedDataStore.shared.activeAppGroupID)
                 LabeledContent("App Group 共享", value: SharedDataStore.shared.isUsingSharedAppGroup ? "已连接" : "未检测到")

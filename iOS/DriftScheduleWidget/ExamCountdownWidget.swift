@@ -72,10 +72,11 @@ struct ExamCountdownWidgetView: View {
     private var hasBg: Bool { entry.backgroundImage != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 5) {
             Text("考试倒计时")
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
+                .lineLimit(1)
 
             if !entry.isSynced {
                 Spacer()
@@ -108,28 +109,30 @@ struct ExamCountdownWidgetView: View {
                 Spacer()
             } else {
                 ForEach(entry.exams.prefix(3)) { exam in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(exam.courseName)
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(hasBg ? .white : .primary)
                                 .lineLimit(1)
                             Text("\(exam.date) · \(exam.displayPlaceName)")
-                                .font(.caption2)
+                                .font(.system(size: 10))
                                 .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
                                 .lineLimit(1)
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         if let days = exam.daysRemaining() {
                             Text(days == 0 ? "今天" : "\(days)天")
-                                .font(.subheadline.bold())
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
                                 .foregroundStyle(hasBg ? .white : Color.accentColor)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 3.5)
                     .adaptiveGlass(
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous),
                         enabled: entry.liquidGlassEnabled
                     )
                 }

@@ -193,24 +193,34 @@ struct UtilityWidgetView: View {
 
     private func compactRow(icon: String, color: Color, title: String, meter: UtilityMeter?, fallbackUnit: String) -> some View {
         let warn = warnColor(for: meter)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(warn ?? (hasBg ? .white : color))
-                .frame(width: 14)
+                .frame(width: 12)
             Text(title)
-                .font(.caption2.weight(.medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(hasBg ? .white.opacity(0.85) : .secondary)
-            Spacer()
-            Text(meter?.surplusText ?? "--")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(warn ?? (hasBg ? .white : .primary))
-                .monospacedDigit()
-            Text(meter?.unit ?? fallbackUnit)
-                .font(.caption2)
-                .foregroundStyle(hasBg ? .white.opacity(0.75) : .secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 2)
+            HStack(alignment: .firstTextBaseline, spacing: 1.5) {
+                Text(meter?.surplusText ?? "--")
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(warn ?? (hasBg ? .white : .primary))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .fixedSize(horizontal: true, vertical: false)
+                Text(meter?.unit ?? fallbackUnit)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(hasBg ? .white.opacity(0.75) : .secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .layoutPriority(1)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 9, style: .continuous), enabled: entry.liquidGlassEnabled)
     }
