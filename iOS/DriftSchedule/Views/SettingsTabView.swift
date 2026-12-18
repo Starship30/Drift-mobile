@@ -1495,7 +1495,7 @@ private struct AboutSettingsView: View {
             Section("小组件连通诊断") {
                 LabeledContent("主 App 容器") {
                     Text(mainAppContainerSummary)
-                        .foregroundStyle(SharedDataStore.shared.isUsingSharedAppGroup ? .secondary : .orange)
+                        .foregroundStyle(SharedDataStore.shared.isUsingSharedAppGroup ? Color.secondary : Color.orange)
                 }
                 LabeledContent("主 App Group", value: SharedDataStore.shared.activeAppGroupID)
                 LabeledContent("主 App Keychain", value: mainKeychainSummary)
@@ -1506,7 +1506,7 @@ private struct AboutSettingsView: View {
                     LabeledContent("小组件 Group") {
                         let mismatch = hb.resolvedGroupId != SharedDataStore.shared.activeAppGroupID
                         Text(mismatch ? "\(hb.resolvedGroupId)（与主 App 不一致）" : hb.resolvedGroupId)
-                            .foregroundStyle(mismatch ? .orange : .secondary)
+                            .foregroundStyle(mismatch ? Color.orange : Color.secondary)
                             .multilineTextAlignment(.trailing)
                     }
                     if let err = hb.lastError, !err.isEmpty {

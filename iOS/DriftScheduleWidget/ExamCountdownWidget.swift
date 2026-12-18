@@ -120,7 +120,7 @@ struct ExamCountdownWidgetView: View {
                         Spacer(minLength: 0)
                         Text(diag)
                             .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(hasBg ? .white.opacity(0.65) : .secondary.opacity(0.75))
+                            .foregroundStyle(hasBg ? Color.white.opacity(0.65) : Color.secondary.opacity(0.75))
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
