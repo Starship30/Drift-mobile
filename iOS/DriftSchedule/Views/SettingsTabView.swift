@@ -203,7 +203,7 @@ struct SettingsTabView: View {
                             icon: "gearshape.fill",
                             color: .gray,
                             title: "关于与反馈",
-                            value: "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.3")"
+                            value: "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.4")"
                         )
                     }
                 }
@@ -1487,7 +1487,7 @@ private struct AboutSettingsView: View {
             .listRowBackground(rowBg)
 
             Section("应用信息") {
-                LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.3")
+                LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.4")
                 LabeledContent("最低系统", value: "iOS 16.0")
             }
             .listRowBackground(rowBg)
