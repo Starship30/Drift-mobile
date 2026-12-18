@@ -1,4 +1,5 @@
 import PhotosUI
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -1435,8 +1436,43 @@ private struct NotificationSettingsView: View {
 private struct AboutSettingsView: View {
     @ObservedObject var viewModel: ScheduleViewModel
     @Environment(\.openURL) private var openURL
+    @State private var widgetHeartbeat: WidgetHeartbeat? = SharedDataStore.shared.loadLatestWidgetHeartbeat()
+    @State private var keychainHasPayload: Bool = WidgetSyncKeychain.shared.hasPayload
 
     private var hasWallpaper: Bool { viewModel.appBackgroundImage != nil }
+
+    private var mainAppContainerSummary: String {
+        let store = SharedDataStore.shared
+        return store.isUsingSharedAppGroup ? "App Group 可用" : "仅私有沙盒"
+    }
+
+    private var mainKeychainSummary: String {
+        let kc = WidgetSyncKeychain.shared
+        if keychainHasPayload {
+            let grp = kc.detectedAccessGroup != nil ? "共享组" : "默认组"
+            return "已写入（\(grp)）"
+        }
+        if kc.lastWriteStatus != errSecSuccess {
+            return "写入异常（\(WidgetSyncKeychain.shortStatusLabel(kc.lastWriteStatus))）"
+        }
+        return "待写入"
+    }
+
+    private func formatHeartbeatTime(_ millis: Int64) -> String {
+        let d = Date(timeIntervalSince1970: Double(millis) / 1000.0)
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm:ss"
+        return f.string(from: d)
+    }
+
+    private func heartbeatSourceLabel(_ key: String) -> String {
+        switch key {
+        case "app_group": return "App Group"
+        case "keychain": return "共享 Keychain"
+        case "widget_config": return "小组件同步码"
+        default: return "未命中数据"
+        }
+    }
 
     var body: some View {
         List {
@@ -1453,9 +1489,51 @@ private struct AboutSettingsView: View {
             Section("应用信息") {
                 LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.3")
                 LabeledContent("最低系统", value: "iOS 16.0")
-                LabeledContent("App Group", value: SharedDataStore.shared.activeAppGroupID)
-                LabeledContent("App Group 共享", value: SharedDataStore.shared.isUsingSharedAppGroup ? "已连接" : "未检测到")
-                LabeledContent("Keychain 兜底同步", value: WidgetSyncKeychain.shared.hasPayload ? "已同步" : "待写入")
+            }
+            .listRowBackground(rowBg)
+
+            Section("小组件连通诊断") {
+                LabeledContent("主 App 容器") {
+                    Text(mainAppContainerSummary)
+                        .foregroundStyle(SharedDataStore.shared.isUsingSharedAppGroup ? .secondary : .orange)
+                }
+                LabeledContent("主 App Group", value: SharedDataStore.shared.activeAppGroupID)
+                LabeledContent("主 App Keychain", value: mainKeychainSummary)
+
+                if let hb = widgetHeartbeat {
+                    LabeledContent("小组件最近运行", value: formatHeartbeatTime(hb.timestampMillis))
+                    LabeledContent("小组件数据源", value: "\(heartbeatSourceLabel(hb.dataSource))（\(hb.widgetKind)）")
+                    LabeledContent("小组件 Group") {
+                        let mismatch = hb.resolvedGroupId != SharedDataStore.shared.activeAppGroupID
+                        Text(mismatch ? "\(hb.resolvedGroupId)（与主 App 不一致）" : hb.resolvedGroupId)
+                            .foregroundStyle(mismatch ? .orange : .secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    if let err = hb.lastError, !err.isEmpty {
+                        LabeledContent("最近诊断码", value: err)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent("小组件最近运行", value: "尚未收到记录")
+                        Text("可能尚未添加小组件，或当前签名证书不支持小组件扩展运行。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button {
+                    SharedDataStore.shared.syncWidgetPayloadToKeychain()
+                    SharedDataStore.shared.reloadWidgets()
+                    keychainHasPayload = WidgetSyncKeychain.shared.hasPayload
+                    widgetHeartbeat = SharedDataStore.shared.loadLatestWidgetHeartbeat()
+                    viewModel.showBanner("已触发双写与刷新；因系统异步调度，心跳需等 1–2 秒或返回桌面后再查看")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        keychainHasPayload = WidgetSyncKeychain.shared.hasPayload
+                        widgetHeartbeat = SharedDataStore.shared.loadLatestWidgetHeartbeat()
+                    }
+                } label: {
+                    Label("刷新小组件与诊断状态", systemImage: "arrow.clockwise")
+                }
             }
             .listRowBackground(rowBg)
 
@@ -1525,6 +1603,10 @@ private struct AboutSettingsView: View {
         .scrollContentBackground(hasWallpaper ? .hidden : .visible)
         .navigationTitle("关于与反馈")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            keychainHasPayload = WidgetSyncKeychain.shared.hasPayload
+            widgetHeartbeat = SharedDataStore.shared.loadLatestWidgetHeartbeat()
+        }
     }
 
     @ViewBuilder

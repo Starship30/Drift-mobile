@@ -12,6 +12,19 @@ struct ScheduleWidgetEntry: TimelineEntry {
     let liquidGlassEnabled: Bool
     let dataSource: WidgetDataSource
     var syncError: String? = nil
+    var diagnosticCode: String? = nil
+
+    static func previewPlaceholder(now: Date = Date()) -> ScheduleWidgetEntry {
+        ScheduleWidgetEntry(
+            date: now,
+            dayView: WidgetDayView.compute(schedule: .sample, now: now),
+            backgroundImage: nil,
+            dimAlpha: 0.30,
+            blurRadius: 0,
+            liquidGlassEnabled: true,
+            dataSource: .appGroup
+        )
+    }
 }
 
 @available(iOS 17.0, *)
@@ -29,34 +42,81 @@ struct ScheduleWidgetConfigIntent: WidgetConfigurationIntent {
 @available(iOS 17.0, *)
 struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> ScheduleWidgetEntry {
-        ScheduleWidgetEntry(
-            date: Date(),
-            dayView: WidgetDayView.compute(schedule: .sample),
-            backgroundImage: nil,
-            dimAlpha: 0.30,
-            blurRadius: 0,
-            liquidGlassEnabled: true,
-            dataSource: .appGroup
-        )
+        ScheduleWidgetEntry.previewPlaceholder()
     }
 
     func snapshot(for configuration: ScheduleWidgetConfigIntent, in context: Context) async -> ScheduleWidgetEntry {
-        await buildEntry(configuration: configuration, now: Date())
+        if context.isPreview {
+            return ScheduleWidgetEntry.previewPlaceholder()
+        }
+        return buildLocalEntry(now: Date(), recordHeartbeat: false)
     }
 
     func timeline(for configuration: ScheduleWidgetConfigIntent, in context: Context) async -> Timeline<ScheduleWidgetEntry> {
         let now = Date()
-        let entry = await buildEntry(configuration: configuration, now: now)
+        let entry = await buildTimelineEntry(configuration: configuration, now: now)
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
         return Timeline(entries: [entry], policy: .after(nextRefresh))
     }
 
-    private func buildEntry(configuration: ScheduleWidgetConfigIntent, now: Date) async -> ScheduleWidgetEntry {
+    private func buildLocalEntry(now: Date, recordHeartbeat: Bool) -> ScheduleWidgetEntry {
         let store = SharedDataStore.shared
-        let bgImage = store.loadCustomBackgroundImage()
+        let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
+        let result = store.loadScheduleForWidgetDetailed()
+
+        if let shared = result.data {
+            if recordHeartbeat {
+                store.recordWidgetHeartbeat(
+                    kind: "schedule",
+                    dataSource: shared.source,
+                    keychainStatus: result.diagnostics.keychainStatus,
+                    errorSummary: nil
+                )
+            }
+            return ScheduleWidgetEntry(
+                date: now,
+                dayView: WidgetDayView.compute(schedule: shared.schedule, now: now),
+                backgroundImage: bgImage,
+                dimAlpha: shared.dimAlpha,
+                blurRadius: shared.blurRadius,
+                liquidGlassEnabled: shared.liquidGlass,
+                dataSource: shared.source
+            )
+        }
+
+        if recordHeartbeat {
+            store.recordWidgetHeartbeat(
+                kind: "schedule",
+                dataSource: .none,
+                keychainStatus: result.diagnostics.keychainStatus,
+                errorSummary: result.diagnostics.shortCode
+            )
+        }
+        return ScheduleWidgetEntry(
+            date: now,
+            dayView: nil,
+            backgroundImage: bgImage,
+            dimAlpha: store.widgetBgDimAlpha,
+            blurRadius: store.bgBlurRadius,
+            liquidGlassEnabled: store.liquidGlassEnabled,
+            dataSource: .none,
+            diagnosticCode: result.diagnostics.shortCode
+        )
+    }
+
+    private func buildTimelineEntry(configuration: ScheduleWidgetConfigIntent, now: Date) async -> ScheduleWidgetEntry {
+        let store = SharedDataStore.shared
+        let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
 
         // Priority 1 (App Group) -> Priority 2 (Shared Keychain)
-        if let shared = store.loadWidgetSharedData(), !shared.schedule.courses.isEmpty {
+        let result = store.loadScheduleForWidgetDetailed()
+        if let shared = result.data {
+            store.recordWidgetHeartbeat(
+                kind: "schedule",
+                dataSource: shared.source,
+                keychainStatus: result.diagnostics.keychainStatus,
+                errorSummary: nil
+            )
             return ScheduleWidgetEntry(
                 date: now,
                 dayView: WidgetDayView.compute(schedule: shared.schedule, now: now),
@@ -76,6 +136,12 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                 : configuration.workerBaseUrl
             do {
                 if let resolved = try await WidgetSyncCodeResolver.resolve(input: input, baseUrl: baseUrl) {
+                    store.recordWidgetHeartbeat(
+                        kind: "schedule",
+                        dataSource: .widgetConfig,
+                        keychainStatus: result.diagnostics.keychainStatus,
+                        errorSummary: nil
+                    )
                     return ScheduleWidgetEntry(
                         date: now,
                         dayView: WidgetDayView.compute(schedule: resolved, now: now),
@@ -87,14 +153,34 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                     )
                 }
             } catch {
-                return ScheduleWidgetEntry(date: now, dayView: nil, backgroundImage: bgImage,
-                    dimAlpha: store.widgetBgDimAlpha, blurRadius: store.bgBlurRadius,
-                    liquidGlassEnabled: store.liquidGlassEnabled, dataSource: .none,
-                    syncError: ShareRelayProtocol.message(error))
+                let errMsg = ShareRelayProtocol.message(error)
+                store.recordWidgetHeartbeat(
+                    kind: "schedule",
+                    dataSource: .none,
+                    keychainStatus: result.diagnostics.keychainStatus,
+                    errorSummary: "cfg_err: \(errMsg)"
+                )
+                return ScheduleWidgetEntry(
+                    date: now,
+                    dayView: nil,
+                    backgroundImage: bgImage,
+                    dimAlpha: store.widgetBgDimAlpha,
+                    blurRadius: store.bgBlurRadius,
+                    liquidGlassEnabled: store.liquidGlassEnabled,
+                    dataSource: .none,
+                    syncError: errMsg,
+                    diagnosticCode: result.diagnostics.shortCode
+                )
             }
         }
 
-        // Priority 4: Unconfigured guidance
+        // Priority 4: Diagnostic fallback card
+        store.recordWidgetHeartbeat(
+            kind: "schedule",
+            dataSource: .none,
+            keychainStatus: result.diagnostics.keychainStatus,
+            errorSummary: result.diagnostics.shortCode
+        )
         return ScheduleWidgetEntry(
             date: now,
             dayView: nil,
@@ -102,39 +188,45 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
             liquidGlassEnabled: store.liquidGlassEnabled,
-            dataSource: .none
+            dataSource: .none,
+            diagnosticCode: result.diagnostics.shortCode
         )
     }
 }
 
 struct ScheduleStaticWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> ScheduleWidgetEntry {
-        ScheduleWidgetEntry(
-            date: Date(),
-            dayView: WidgetDayView.compute(schedule: .sample),
-            backgroundImage: nil,
-            dimAlpha: 0.30,
-            blurRadius: 0,
-            liquidGlassEnabled: true,
-            dataSource: .appGroup
-        )
+        ScheduleWidgetEntry.previewPlaceholder()
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ScheduleWidgetEntry) -> Void) {
-        completion(buildEntry(now: Date()))
+        if context.isPreview {
+            completion(ScheduleWidgetEntry.previewPlaceholder())
+            return
+        }
+        completion(buildEntry(now: Date(), recordHeartbeat: false))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = buildEntry(now: now)
+        let entry = buildEntry(now: now, recordHeartbeat: true)
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 
-    private func buildEntry(now: Date) -> ScheduleWidgetEntry {
+    private func buildEntry(now: Date, recordHeartbeat: Bool) -> ScheduleWidgetEntry {
         let store = SharedDataStore.shared
-        let bgImage = store.loadCustomBackgroundImage()
-        if let shared = store.loadWidgetSharedData(), !shared.schedule.courses.isEmpty {
+        let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
+        let result = store.loadScheduleForWidgetDetailed()
+        if let shared = result.data {
+            if recordHeartbeat {
+                store.recordWidgetHeartbeat(
+                    kind: "schedule",
+                    dataSource: shared.source,
+                    keychainStatus: result.diagnostics.keychainStatus,
+                    errorSummary: nil
+                )
+            }
             return ScheduleWidgetEntry(
                 date: now,
                 dayView: WidgetDayView.compute(schedule: shared.schedule, now: now),
@@ -145,6 +237,14 @@ struct ScheduleStaticWidgetProvider: TimelineProvider {
                 dataSource: shared.source
             )
         }
+        if recordHeartbeat {
+            store.recordWidgetHeartbeat(
+                kind: "schedule",
+                dataSource: .none,
+                keychainStatus: result.diagnostics.keychainStatus,
+                errorSummary: result.diagnostics.shortCode
+            )
+        }
         return ScheduleWidgetEntry(
             date: now,
             dayView: nil,
@@ -152,7 +252,8 @@ struct ScheduleStaticWidgetProvider: TimelineProvider {
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
             liquidGlassEnabled: store.liquidGlassEnabled,
-            dataSource: .none
+            dataSource: .none,
+            diagnosticCode: result.diagnostics.shortCode
         )
     }
 }
@@ -189,7 +290,7 @@ struct ScheduleWidgetView: View {
     }
 
     private var unconfiguredBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Image(systemName: "calendar")
                     .font(.caption.weight(.semibold))
@@ -199,15 +300,26 @@ struct ScheduleWidgetView: View {
                     .foregroundStyle(hasBg ? .white.opacity(0.9) : .secondary)
                 Spacer()
             }
-            Spacer()
-            Text(entry.syncError == nil ? "暂未同步课表数据" : "课表同步失败")
-                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 2)
+            Text(entry.syncError == nil ? "未读取到课表，请打开 Drift 刷新" : "课表同步失败")
+                .font(family == .systemSmall ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 .foregroundStyle(hasBg ? .white : .primary)
-            Text(entry.syncError ?? "请先打开 Drift 同步课表；若侧载无共享权限，可长按编辑小组件填入同步码或 DRIFT1: 口令。")
+                .lineLimit(2)
+            Text(entry.syncError ?? "若侧载无共享权限，可长按编辑小组件填入同步码或 DRIFT1: 口令。")
                 .font(.caption2)
                 .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
-                .lineLimit(family == .systemSmall ? 3 : 4)
-            Spacer()
+                .lineLimit(family == .systemSmall ? 2 : 3)
+            Spacer(minLength: 2)
+            if let diag = entry.diagnosticCode, !diag.isEmpty {
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(diag)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(hasBg ? .white.opacity(0.65) : .secondary.opacity(0.75))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
         }
     }
 

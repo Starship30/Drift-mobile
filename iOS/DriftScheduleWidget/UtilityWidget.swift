@@ -11,12 +11,11 @@ struct UtilityWidgetEntry: TimelineEntry {
     let dimAlpha: Double
     let blurRadius: Double
     let liquidGlassEnabled: Bool
-}
+    var diagnosticCode: String? = nil
 
-struct UtilityWidgetProvider: TimelineProvider {
-    func placeholder(in context: Context) -> UtilityWidgetEntry {
+    static func previewPlaceholder(now: Date = Date()) -> UtilityWidgetEntry {
         UtilityWidgetEntry(
-            date: Date(),
+            date: now,
             utility: UtilitySnapshot(
                 roomLabel: "南二 · 720",
                 meters: [
@@ -26,7 +25,7 @@ struct UtilityWidgetProvider: TimelineProvider {
                 ],
                 netFee: nil,
                 availableRooms: [],
-                updatedAtMillis: Int64(Date().timeIntervalSince1970 * 1000)
+                updatedAtMillis: Int64(now.timeIntervalSince1970 * 1000)
             ),
             electricThreshold: 10.0,
             waterThreshold: 3.0,
@@ -36,22 +35,41 @@ struct UtilityWidgetProvider: TimelineProvider {
             liquidGlassEnabled: true
         )
     }
+}
+
+struct UtilityWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> UtilityWidgetEntry {
+        UtilityWidgetEntry.previewPlaceholder()
+    }
 
     func getSnapshot(in context: Context, completion: @escaping (UtilityWidgetEntry) -> Void) {
-        completion(buildEntry(now: Date()))
+        if context.isPreview {
+            completion(UtilityWidgetEntry.previewPlaceholder())
+            return
+        }
+        completion(buildEntry(now: Date(), recordHeartbeat: false))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<UtilityWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = buildEntry(now: now)
+        let entry = buildEntry(now: now, recordHeartbeat: true)
         let nextRefresh = Calendar.current.date(byAdding: .hour, value: 2, to: now) ?? now.addingTimeInterval(7200)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 
-    private func buildEntry(now: Date) -> UtilityWidgetEntry {
+    private func buildEntry(now: Date, recordHeartbeat: Bool) -> UtilityWidgetEntry {
         let store = SharedDataStore.shared
-        let bgImage = store.loadCustomBackgroundImage()
-        if let shared = store.loadUtilityForWidget(), shared.utility.hasData {
+        let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
+        let result = store.loadUtilityForWidgetDetailed()
+        if let shared = result.data, shared.utility.hasData {
+            if recordHeartbeat {
+                store.recordWidgetHeartbeat(
+                    kind: "utility",
+                    dataSource: shared.source,
+                    keychainStatus: result.diagnostics.keychainStatus,
+                    errorSummary: nil
+                )
+            }
             return UtilityWidgetEntry(
                 date: now,
                 utility: shared.utility,
@@ -63,6 +81,14 @@ struct UtilityWidgetProvider: TimelineProvider {
                 liquidGlassEnabled: shared.liquidGlass
             )
         }
+        if recordHeartbeat {
+            store.recordWidgetHeartbeat(
+                kind: "utility",
+                dataSource: .none,
+                keychainStatus: result.diagnostics.keychainStatus,
+                errorSummary: result.diagnostics.shortCode
+            )
+        }
         return UtilityWidgetEntry(
             date: now,
             utility: nil,
@@ -71,7 +97,8 @@ struct UtilityWidgetProvider: TimelineProvider {
             backgroundImage: bgImage,
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
-            liquidGlassEnabled: store.liquidGlassEnabled
+            liquidGlassEnabled: store.liquidGlassEnabled,
+            diagnosticCode: result.diagnostics.shortCode
         )
     }
 }
@@ -108,7 +135,7 @@ struct UtilityWidgetView: View {
     }
 
     private var emptyBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
                 Image(systemName: "bolt.fill")
                     .font(.caption.weight(.semibold))
@@ -118,15 +145,26 @@ struct UtilityWidgetView: View {
                     .foregroundStyle(hasBg ? .white.opacity(0.9) : .secondary)
                 Spacer()
             }
-            Spacer()
-            Text("暂无水电数据")
-                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 2)
+            Text("未读取到水电，请打开 Drift 刷新")
+                .font(family == .systemSmall ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 .foregroundStyle(hasBg ? .white : .primary)
-            Text("请打开 Drift 进入「生活」页刷新宿舍水电余额")
+                .lineLimit(2)
+            Text("进入「生活」页刷新宿舍水电余额")
                 .font(.caption2)
                 .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
-                .lineLimit(3)
-            Spacer()
+                .lineLimit(2)
+            Spacer(minLength: 2)
+            if let diag = entry.diagnosticCode, !diag.isEmpty {
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(diag)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(hasBg ? .white.opacity(0.65) : .secondary.opacity(0.75))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
         }
     }
 

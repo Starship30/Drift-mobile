@@ -18,6 +18,7 @@ public enum AppConstants {
         public static let appBackground = "app_schedule_bg.jpg"
         public static let widgetBackground = "widget_custom_bg.jpg"
         public static let userAvatar = "user_avatar.jpg"
+        public static let widgetHeartbeat = "widget_heartbeat.json"
     }
 
     public enum PrefKey {

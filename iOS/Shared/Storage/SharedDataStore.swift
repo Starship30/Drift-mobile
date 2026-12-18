@@ -1,8 +1,39 @@
 import Foundation
+import ImageIO
+import Security
 import UIKit
 import WidgetKit
 
-/// App Groups shared storage used by both the main app and WidgetKit extensions (iOS 18+).
+/// Structured diagnostic snapshot produced when a widget attempts to load shared data.
+public struct WidgetLoadDiagnostics {
+    public let resolvedGroupId: String
+    public let isSharedGroup: Bool
+    public let appGroupStatus: String
+    public let keychainStatus: OSStatus
+    public let keychainDetail: String
+    public let parseError: String?
+
+    public var groupSuffix: String {
+        let trimmed = resolvedGroupId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "none" }
+        let parts = trimmed.split(separator: ".")
+        if let last = parts.last, !last.isEmpty {
+            return String(last.suffix(8))
+        }
+        return String(trimmed.suffix(8))
+    }
+
+    public var shortCode: String {
+        let gPart = isSharedGroup ? "G:\(groupSuffix)/\(appGroupStatus)" : "G:no_group"
+        let kcPart = "KC:\(keychainDetail)"
+        if let err = parseError, !err.isEmpty {
+            return "\(gPart) · \(kcPart) · \(err)"
+        }
+        return "\(gPart) · \(kcPart)"
+    }
+}
+
+/// App Groups shared storage used by both the main app and WidgetKit extensions (iOS 16+).
 public final class SharedDataStore: @unchecked Sendable {
     public static let shared = SharedDataStore()
 
@@ -19,7 +50,7 @@ public final class SharedDataStore: @unchecked Sendable {
         self.activeAppGroupID = resolved.groupId
         self.isUsingSharedAppGroup = resolved.isShared
 
-        if let groupDefaults = UserDefaults(suiteName: resolved.groupId) {
+        if resolved.isShared, let groupDefaults = UserDefaults(suiteName: resolved.groupId) {
             self.defaults = groupDefaults
         } else {
             self.defaults = .standard
@@ -33,35 +64,43 @@ public final class SharedDataStore: @unchecked Sendable {
         let fm = FileManager.default
         var candidates: [String] = []
 
-        // 1. Default configured App Group ID
-        candidates.append(AppConstants.appGroupID)
-
-        // 2. Parse embedded.mobileprovision for the exact signed com.apple.security.application-groups
-        if let provisionURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-           let rawData = try? Data(contentsOf: provisionURL),
-           let text = String(data: rawData, encoding: .isoLatin1),
-           let plistStart = text.range(of: "<?xml"),
-           let plistEnd = text.range(of: "</plist>") {
-            let xmlSlice = String(text[plistStart.lowerBound..<plistEnd.upperBound])
-            if let plistData = xmlSlice.data(using: .utf8),
-               let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-               let entitlements = plist["Entitlements"] as? [String: Any],
-               let groups = entitlements["com.apple.security.application-groups"] as? [String] {
-                for g in groups where !g.isEmpty && !candidates.contains(g) {
-                    candidates.append(g)
-                }
+        func appendCandidate(_ g: String) {
+            let trimmed = g.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !candidates.contains(trimmed) {
+                candidates.append(trimmed)
             }
         }
 
-        // 3. Derive group.<mainBundleId> (stripping .widget when running in WidgetKit extension)
-        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
-            let mainId = bundleId.hasSuffix(".widget")
-                ? String(bundleId.dropLast(".widget".count))
-                : bundleId
-            let derived = "group.\(mainId)"
-            if !candidates.contains(derived) {
-                candidates.append(derived)
+        // 1. Parse embedded.mobileprovision in Bundle.main (and parent .app when running in .appex)
+        var provisionURLs: [URL] = []
+        if let own = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
+            provisionURLs.append(own)
+        }
+        if Bundle.main.bundleURL.pathExtension == "appex" {
+            let parentApp = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+            let parentProvision = parentApp.appendingPathComponent("embedded.mobileprovision")
+            if fm.fileExists(atPath: parentProvision.path) {
+                provisionURLs.append(parentProvision)
             }
+        }
+        for url in provisionURLs {
+            for g in extractAppGroupsFromProvision(at: url) {
+                appendCandidate(g)
+            }
+        }
+
+        // 2. Default configured App Group ID
+        appendCandidate(AppConstants.appGroupID)
+
+        // 3. Derive group.<mainBundleId> (stripping .widget or extension suffix when running in .appex)
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            if bundleId.hasSuffix(".widget") {
+                appendCandidate("group.\(String(bundleId.dropLast(".widget".count)))")
+            } else if Bundle.main.bundleURL.pathExtension == "appex",
+                      let lastDot = bundleId.lastIndex(of: ".") {
+                appendCandidate("group.\(String(bundleId[..<lastDot]))")
+            }
+            appendCandidate("group.\(bundleId)")
         }
 
         for candidate in candidates {
@@ -73,6 +112,23 @@ public final class SharedDataStore: @unchecked Sendable {
         let fallback = fm.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return (AppConstants.appGroupID, fallback, false)
+    }
+
+    private static func extractAppGroupsFromProvision(at url: URL) -> [String] {
+        guard let rawData = try? Data(contentsOf: url),
+              let text = String(data: rawData, encoding: .isoLatin1),
+              let plistStart = text.range(of: "<?xml"),
+              let plistEnd = text.range(of: "</plist>") else {
+            return []
+        }
+        let xmlSlice = String(text[plistStart.lowerBound..<plistEnd.upperBound])
+        guard let plistData = xmlSlice.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
+            return []
+        }
+        return groups.filter { !$0.isEmpty }
     }
 
     // MARK: - Visual & Appearance Preferences
@@ -383,12 +439,18 @@ public final class SharedDataStore: @unchecked Sendable {
         )
     }
 
-    // MARK: - Shared Keychain Fallback for Sideloaded Widgets
+    // MARK: - Shared Keychain Fallback & Widget Diagnostics
 
     public func syncWidgetPayloadToKeychain() {
         let utility = loadUtility()
         guard hasUserScheduleCache || hasUserExamsCache || utility.hasData else { return }
-        let merged = loadSchedule()
+        let merged = hasUserScheduleCache ? loadSchedule() : ParsedSchedule(
+            semesterStart: ScheduleParser.alignToMonday(Date()),
+            courses: [],
+            periods: PeriodTime.defaultCollegePeriods,
+            ranges: [],
+            lastSyncTimeMillis: Int64(Date().timeIntervalSince1970 * 1000)
+        )
         let exams = loadExams(fallbackToSample: false)
         let payload = WidgetSyncPayload(
             semesterStartYMD: ScheduleParser.formatDateOnly(merged.semesterStart),
@@ -408,37 +470,233 @@ public final class SharedDataStore: @unchecked Sendable {
         _ = WidgetSyncKeychain.shared.save(payload)
     }
 
-    public func loadUtilityForWidget() -> (utility: UtilitySnapshot, electricThreshold: Double, waterThreshold: Double, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double)? {
+    public func loadUtilityForWidgetDetailed() -> (
+        data: (utility: UtilitySnapshot, electricThreshold: Double, waterThreshold: Double, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double, source: WidgetDataSource)?,
+        diagnostics: WidgetLoadDiagnostics
+    ) {
+        var appGroupStatus = isUsingSharedAppGroup ? "no_file" : "no_group"
         if isUsingSharedAppGroup {
-            let u = loadUtility()
-            if u.hasData {
-                return (u, utilityLowThreshold, utilityWaterLowThreshold, liquidGlassEnabled, widgetBgDimAlpha, bgBlurRadius)
+            let fileURL = containerURL.appendingPathComponent(AppConstants.StorageFile.utility)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                let u = loadUtility()
+                if u.hasData {
+                    let diag = WidgetLoadDiagnostics(
+                        resolvedGroupId: activeAppGroupID,
+                        isSharedGroup: true,
+                        appGroupStatus: "ok",
+                        keychainStatus: errSecSuccess,
+                        keychainDetail: "skipped",
+                        parseError: nil
+                    )
+                    return ((u, utilityLowThreshold, utilityWaterLowThreshold, liquidGlassEnabled, widgetBgDimAlpha, bgBlurRadius, .appGroup), diag)
+                } else {
+                    appGroupStatus = "empty"
+                }
             }
         }
-        if let kc = WidgetSyncKeychain.shared.load(), let u = kc.utility, u.hasData {
-            return (
+        let kcRes = WidgetSyncKeychain.shared.loadDetailed()
+        if let kc = kcRes.payload, let u = kc.utility, u.hasData {
+            let diag = WidgetLoadDiagnostics(
+                resolvedGroupId: activeAppGroupID,
+                isSharedGroup: isUsingSharedAppGroup,
+                appGroupStatus: appGroupStatus,
+                keychainStatus: errSecSuccess,
+                keychainDetail: "ok",
+                parseError: nil
+            )
+            return ((
                 u,
                 kc.electricThreshold ?? utilityLowThreshold,
                 kc.waterThreshold ?? utilityWaterLowThreshold,
                 kc.liquidGlassEnabled,
                 kc.widgetBgDimAlpha,
-                kc.bgBlurRadius
-            )
+                kc.bgBlurRadius,
+                .keychain
+            ), diag)
         }
-        return nil
+        let kcDetail = kcRes.decodeError ?? (kcRes.payload != nil ? "no_utility" : WidgetSyncKeychain.shortStatusLabel(kcRes.status))
+        let diag = WidgetLoadDiagnostics(
+            resolvedGroupId: activeAppGroupID,
+            isSharedGroup: isUsingSharedAppGroup,
+            appGroupStatus: appGroupStatus,
+            keychainStatus: kcRes.status,
+            keychainDetail: kcDetail,
+            parseError: kcRes.decodeError
+        )
+        return (nil, diag)
+    }
+
+    public func loadUtilityForWidget() -> (utility: UtilitySnapshot, electricThreshold: Double, waterThreshold: Double, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double)? {
+        guard let d = loadUtilityForWidgetDetailed().data else { return nil }
+        return (d.utility, d.electricThreshold, d.waterThreshold, d.liquidGlass, d.dimAlpha, d.blurRadius)
+    }
+
+    /// Reads schedule data strictly for widgets: App Group real file -> Keychain real payload -> nil + diagnostics.
+    /// Never masquerades `.sample` as synced data.
+    public func loadScheduleForWidgetDetailed() -> (
+        data: (schedule: ParsedSchedule, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double, shareBaseUrl: String, source: WidgetDataSource)?,
+        diagnostics: WidgetLoadDiagnostics
+    ) {
+        var appGroupStatus = isUsingSharedAppGroup ? "no_file" : "no_group"
+        var parseErr: String?
+        if isUsingSharedAppGroup {
+            if hasUserScheduleCache {
+                if let raw = loadScheduleRawJson(),
+                   let parsed = try? ScheduleParser.parseScheduleJson(raw) {
+                    let base = applyEffectivePeriods(to: applyManualSemesterOverrideIfNeeded(parsed))
+                    let merged = ScheduleOverrideEngine.apply(overrides: loadOverrides(), to: base)
+                    if !merged.courses.isEmpty {
+                        let diag = WidgetLoadDiagnostics(
+                            resolvedGroupId: activeAppGroupID,
+                            isSharedGroup: true,
+                            appGroupStatus: "ok",
+                            keychainStatus: errSecSuccess,
+                            keychainDetail: "skipped",
+                            parseError: nil
+                        )
+                        return ((merged, liquidGlassEnabled, widgetBgDimAlpha, bgBlurRadius, shareApiBaseUrl, .appGroup), diag)
+                    } else {
+                        appGroupStatus = "empty"
+                    }
+                } else {
+                    appGroupStatus = "parse_err"
+                    parseErr = "json_err"
+                }
+            }
+        }
+
+        let kcRes = WidgetSyncKeychain.shared.loadDetailed()
+        if let kc = kcRes.payload {
+            let sched = kc.toParsedSchedule()
+            if !sched.courses.isEmpty {
+                let diag = WidgetLoadDiagnostics(
+                    resolvedGroupId: activeAppGroupID,
+                    isSharedGroup: isUsingSharedAppGroup,
+                    appGroupStatus: appGroupStatus,
+                    keychainStatus: errSecSuccess,
+                    keychainDetail: "ok",
+                    parseError: nil
+                )
+                return ((sched, kc.liquidGlassEnabled, kc.widgetBgDimAlpha, kc.bgBlurRadius, kc.shareApiBaseUrl, .keychain), diag)
+            }
+        }
+
+        let kcDetail = kcRes.decodeError ?? (kcRes.payload != nil ? "empty" : WidgetSyncKeychain.shortStatusLabel(kcRes.status))
+        let diag = WidgetLoadDiagnostics(
+            resolvedGroupId: activeAppGroupID,
+            isSharedGroup: isUsingSharedAppGroup,
+            appGroupStatus: appGroupStatus,
+            keychainStatus: kcRes.status,
+            keychainDetail: kcDetail,
+            parseError: parseErr ?? kcRes.decodeError
+        )
+        return (nil, diag)
+    }
+
+    /// Reads exam data strictly for widgets: App Group real file -> Keychain real payload -> nil + diagnostics.
+    public func loadExamsForWidgetDetailed() -> (
+        data: (exams: ExamSnapshot, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double, source: WidgetDataSource)?,
+        diagnostics: WidgetLoadDiagnostics
+    ) {
+        var appGroupStatus = isUsingSharedAppGroup ? "no_file" : "no_group"
+        if isUsingSharedAppGroup {
+            if hasUserExamsCache {
+                if let loaded = loadJSON(ExamSnapshot.self, fileName: AppConstants.StorageFile.exams) {
+                    let diag = WidgetLoadDiagnostics(
+                        resolvedGroupId: activeAppGroupID,
+                        isSharedGroup: true,
+                        appGroupStatus: "ok",
+                        keychainStatus: errSecSuccess,
+                        keychainDetail: "skipped",
+                        parseError: nil
+                    )
+                    return ((loaded, liquidGlassEnabled, widgetBgDimAlpha, bgBlurRadius, .appGroup), diag)
+                } else {
+                    appGroupStatus = "parse_err"
+                }
+            }
+        }
+
+        let kcRes = WidgetSyncKeychain.shared.loadDetailed()
+        if let kc = kcRes.payload {
+            let diag = WidgetLoadDiagnostics(
+                resolvedGroupId: activeAppGroupID,
+                isSharedGroup: isUsingSharedAppGroup,
+                appGroupStatus: appGroupStatus,
+                keychainStatus: errSecSuccess,
+                keychainDetail: "ok",
+                parseError: nil
+            )
+            return ((kc.toExamSnapshot(), kc.liquidGlassEnabled, kc.widgetBgDimAlpha, kc.bgBlurRadius, .keychain), diag)
+        }
+
+        let kcDetail = kcRes.decodeError ?? WidgetSyncKeychain.shortStatusLabel(kcRes.status)
+        let diag = WidgetLoadDiagnostics(
+            resolvedGroupId: activeAppGroupID,
+            isSharedGroup: isUsingSharedAppGroup,
+            appGroupStatus: appGroupStatus,
+            keychainStatus: kcRes.status,
+            keychainDetail: kcDetail,
+            parseError: kcRes.decodeError
+        )
+        return (nil, diag)
+    }
+
+    /// Records a lightweight widget execution heartbeat into both App Group (if available) and Keychain.
+    public func recordWidgetHeartbeat(
+        kind: String,
+        dataSource: WidgetDataSource,
+        keychainStatus: OSStatus,
+        errorSummary: String? = nil
+    ) {
+        let hb = WidgetHeartbeat(
+            timestampMillis: Int64(Date().timeIntervalSince1970 * 1000),
+            widgetKind: kind,
+            resolvedGroupId: activeAppGroupID,
+            isSharedGroup: isUsingSharedAppGroup,
+            dataSource: dataSource.heartbeatKey,
+            keychainAccessGroup: WidgetSyncKeychain.shared.detectedAccessGroup ?? "default",
+            keychainStatus: keychainStatus,
+            lastError: errorSummary
+        )
+        if isUsingSharedAppGroup {
+            saveJSON(hb, fileName: AppConstants.StorageFile.widgetHeartbeat)
+        }
+        _ = WidgetSyncKeychain.shared.saveHeartbeat(hb)
+    }
+
+    /// Loads the most recent widget heartbeat across App Group and Keychain.
+    public func loadLatestWidgetHeartbeat() -> WidgetHeartbeat? {
+        let groupHB: WidgetHeartbeat? = isUsingSharedAppGroup
+            ? loadJSON(WidgetHeartbeat.self, fileName: AppConstants.StorageFile.widgetHeartbeat)
+            : nil
+        let kcHB = WidgetSyncKeychain.shared.loadHeartbeat()
+        switch (groupHB, kcHB) {
+        case let (g?, k?):
+            return g.timestampMillis >= k.timestampMillis ? g : k
+        case let (g?, nil):
+            return g
+        case let (nil, k?):
+            return k
+        case (nil, nil):
+            return nil
+        }
     }
 
     /// Reads widget data using Priority 1 (App Group) -> Priority 2 (Shared Keychain).
     public func loadWidgetSharedData() -> (schedule: ParsedSchedule, exams: ExamSnapshot, liquidGlass: Bool, dimAlpha: Double, blurRadius: Double, shareBaseUrl: String, source: WidgetDataSource)? {
-        if isUsingSharedAppGroup && (hasUserScheduleCache || hasUserExamsCache) {
+        if let sched = loadScheduleForWidgetDetailed().data {
+            let exams = isUsingSharedAppGroup && hasUserExamsCache
+                ? loadExams(fallbackToSample: false)
+                : (WidgetSyncKeychain.shared.load()?.toExamSnapshot() ?? ExamSnapshot())
             return (
-                schedule: loadSchedule(),
-                exams: loadExams(fallbackToSample: false),
-                liquidGlass: liquidGlassEnabled,
-                dimAlpha: widgetBgDimAlpha,
-                blurRadius: bgBlurRadius,
-                shareBaseUrl: shareApiBaseUrl,
-                source: .appGroup
+                schedule: sched.schedule,
+                exams: exams,
+                liquidGlass: sched.liquidGlass,
+                dimAlpha: sched.dimAlpha,
+                blurRadius: sched.blurRadius,
+                shareBaseUrl: sched.shareBaseUrl,
+                source: sched.source
             )
         }
         if let kc = WidgetSyncKeychain.shared.load() {
@@ -631,8 +889,31 @@ public final class SharedDataStore: @unchecked Sendable {
         return UIImage(data: data)
     }
 
+    /// Memory-safe downsampled image loader for WidgetKit extensions (~30MB Jetsam limit).
+    /// Uses ImageIO thumbnail decoding directly from disk without decoding or caching full-resolution bitmaps.
+    public func loadWidgetBackgroundImage(maxPixelSize: CGFloat = 720) -> UIImage? {
+        let url = widgetBackgroundFileURL()
+        let sourceOptions: [CFString: Any] = [
+            kCGImageSourceShouldCache: false
+        ]
+        guard FileManager.default.fileExists(atPath: url.path),
+              let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(120, Int(maxPixelSize))
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+
     public func saveCustomBackgroundImage(_ image: UIImage) throws {
-        try saveDownscaledJPEG(image, to: widgetBackgroundFileURL(), maxEdge: 1280)
+        try saveDownscaledJPEG(image, to: widgetBackgroundFileURL(), maxEdge: 800)
         reloadWidgets()
     }
 
@@ -675,14 +956,21 @@ public final class SharedDataStore: @unchecked Sendable {
     }
 
     private func saveDownscaledJPEG(_ image: UIImage, to url: URL, maxEdge: CGFloat) throws {
-        let size = image.size
-        let scale = min(1.0, maxEdge / max(size.width, size.height, 1.0))
-        let targetSize = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
-        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let pixelW = image.size.width * image.scale
+        let pixelH = image.size.height * image.scale
+        let scale = min(1.0, maxEdge / max(pixelW, pixelH, 1.0))
+        let targetSize = CGSize(
+            width: max(1, floor(pixelW * scale)),
+            height: max(1, floor(pixelH * scale))
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let downscaled = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: targetSize))
         }
-        guard let jpeg = downscaled.jpegData(compressionQuality: 0.88) else {
+        guard let jpeg = downscaled.jpegData(compressionQuality: 0.85) else {
             throw ScheduleParserError.invalidData("无法压缩背景图片")
         }
         try jpeg.write(to: url, options: .atomic)

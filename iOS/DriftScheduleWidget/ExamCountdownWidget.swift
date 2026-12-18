@@ -10,13 +10,12 @@ struct ExamWidgetEntry: TimelineEntry {
     let dimAlpha: Double
     let blurRadius: Double
     let liquidGlassEnabled: Bool
-}
+    var diagnosticCode: String? = nil
 
-struct ExamWidgetProvider: TimelineProvider {
-    func placeholder(in context: Context) -> ExamWidgetEntry {
+    static func previewPlaceholder(now: Date = Date()) -> ExamWidgetEntry {
         ExamWidgetEntry(
-            date: Date(),
-            exams: ExamSnapshot.sample.upcoming(),
+            date: now,
+            exams: ExamSnapshot.sample.upcoming(from: now),
             isSynced: true,
             backgroundImage: nil,
             dimAlpha: 0.30,
@@ -24,24 +23,42 @@ struct ExamWidgetProvider: TimelineProvider {
             liquidGlassEnabled: true
         )
     }
+}
+
+struct ExamWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ExamWidgetEntry {
+        ExamWidgetEntry.previewPlaceholder()
+    }
 
     func getSnapshot(in context: Context, completion: @escaping (ExamWidgetEntry) -> Void) {
-        completion(buildEntry(now: Date()))
+        if context.isPreview {
+            completion(ExamWidgetEntry.previewPlaceholder())
+            return
+        }
+        completion(buildEntry(now: Date(), recordHeartbeat: false))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ExamWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = buildEntry(now: now)
+        let entry = buildEntry(now: now, recordHeartbeat: true)
         let nextRefresh = Calendar.current.date(byAdding: .hour, value: 3, to: now) ?? now.addingTimeInterval(10800)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 
-    private func buildEntry(now: Date) -> ExamWidgetEntry {
+    private func buildEntry(now: Date, recordHeartbeat: Bool) -> ExamWidgetEntry {
         let store = SharedDataStore.shared
-        let bgImage = store.loadCustomBackgroundImage()
+        let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
+        let result = store.loadExamsForWidgetDetailed()
 
-        // Priority 1 (App Group) -> Priority 2 (Shared Keychain)
-        if let shared = store.loadWidgetSharedData() {
+        if let shared = result.data {
+            if recordHeartbeat {
+                store.recordWidgetHeartbeat(
+                    kind: "exam",
+                    dataSource: shared.source,
+                    keychainStatus: result.diagnostics.keychainStatus,
+                    errorSummary: nil
+                )
+            }
             return ExamWidgetEntry(
                 date: now,
                 exams: shared.exams.upcoming(from: now),
@@ -53,6 +70,14 @@ struct ExamWidgetProvider: TimelineProvider {
             )
         }
 
+        if recordHeartbeat {
+            store.recordWidgetHeartbeat(
+                kind: "exam",
+                dataSource: .none,
+                keychainStatus: result.diagnostics.keychainStatus,
+                errorSummary: result.diagnostics.shortCode
+            )
+        }
         return ExamWidgetEntry(
             date: now,
             exams: [],
@@ -60,7 +85,8 @@ struct ExamWidgetProvider: TimelineProvider {
             backgroundImage: bgImage,
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
-            liquidGlassEnabled: store.liquidGlassEnabled
+            liquidGlassEnabled: store.liquidGlassEnabled,
+            diagnosticCode: result.diagnostics.shortCode
         )
     }
 }
@@ -79,14 +105,26 @@ struct ExamCountdownWidgetView: View {
                 .lineLimit(1)
 
             if !entry.isSynced {
-                Spacer()
-                Text("暂未同步考试数据")
-                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 2)
+                Text("未读取到考试，请打开 Drift 刷新")
+                    .font(family == .systemSmall ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                     .foregroundStyle(hasBg ? .white : .primary)
-                Text("请先打开 Drift 同步学业信息")
+                    .lineLimit(2)
+                Text("打开 Drift 进入「学业」页同步考试安排")
                     .font(.caption2)
                     .foregroundStyle(hasBg ? .white.opacity(0.8) : .secondary)
-                Spacer()
+                    .lineLimit(2)
+                Spacer(minLength: 2)
+                if let diag = entry.diagnosticCode, !diag.isEmpty {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text(diag)
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(hasBg ? .white.opacity(0.65) : .secondary.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
             } else if let first = entry.exams.first, family == .systemSmall {
                 Spacer()
                 Text(first.courseName)
