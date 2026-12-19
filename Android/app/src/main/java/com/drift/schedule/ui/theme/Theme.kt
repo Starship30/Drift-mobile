@@ -71,10 +71,12 @@ private val IosDarkPalette = IosGlassPalette(
 )
 
 val LocalGlassPalette = staticCompositionLocalOf { IosLightPalette }
+val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
 
 @Composable
 fun DriftScheduleTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    liquidGlassEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) IosDarkPalette else IosLightPalette
@@ -106,7 +108,10 @@ fun DriftScheduleTheme(
         )
     }
 
-    CompositionLocalProvider(LocalGlassPalette provides palette) {
+    CompositionLocalProvider(
+        LocalGlassPalette provides palette,
+        LocalLiquidGlassEnabled provides liquidGlassEnabled
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             content = content

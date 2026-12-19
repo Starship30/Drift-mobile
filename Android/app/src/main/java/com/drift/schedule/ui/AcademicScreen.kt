@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.drift.schedule.data.ExamItem
 import com.drift.schedule.data.GradeLesson
 import com.drift.schedule.ui.theme.IosCircleIconButton
+import com.drift.schedule.ui.theme.LiquidGlassSegmentedControl
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import com.drift.schedule.ui.theme.iosCardSurface
@@ -169,50 +170,17 @@ fun AcademicScreen(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // Full-width Rounded Capsule Segmented Control with Spring Sliding Pill
+            // Full-width iOS 26 Liquid Glass Segmented Control (tap + drag scrubbing with refractive lens)
             item(key = "academic_segment", contentType = "segment") {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (palette.isDark) Color(0x1EFFFFFF) else Color(0x0F000000))
-                        .padding(3.dp)
-                ) {
-                    val segmentWidth = maxWidth / 2
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = if (subTab == 0) 0.dp else segmentWidth,
-                        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
-                        label = "academicSegmentSlide"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .offset(x = indicatorOffset)
-                            .width(segmentWidth)
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA))
-                    )
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        listOf("考试倒计时", "成绩总览").forEachIndexed { idx, label ->
-                            val selected = subTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .clickable { subTab = idx },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) palette.accent else palette.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
+                LiquidGlassSegmentedControl(
+                    options = listOf("考试倒计时", "成绩总览"),
+                    selectedIndex = subTab,
+                    onSelect = { subTab = it },
+                    height = 42.dp,
+                    cornerRadius = 99.dp,
+                    fontSize = 14.dp,
+                    useAccentForSelected = true
+                )
                 Spacer(modifier = Modifier.height(14.dp))
             }
 

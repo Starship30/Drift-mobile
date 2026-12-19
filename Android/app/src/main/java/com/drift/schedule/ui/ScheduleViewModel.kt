@@ -109,6 +109,8 @@ data class ScheduleUiState(
     val widget4x4Source: String = ScheduleRepository.SOURCE_SELF,
     val hasCustomWidgetBg: Boolean = false,
     val widgetBgDimAlpha: Float = 0.28f,
+    val widgetTransparentEnabled: Boolean = true,
+    val widgetBgOpacity: Float = 0.62f,
     val accountAvatarVersion: Long = 0L,
     val hasManualSemesterStartOverride: Boolean = false,
     val hasCustomPeriods: Boolean = false,
@@ -190,6 +192,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             scheduleViewMode = if (repository.hasPartnerSchedule()) appPreferences.scheduleViewMode else "self",
             hasCustomWidgetBg = WidgetBackgroundStore.hasCustomBackground(application),
             widgetBgDimAlpha = appPreferences.widgetBgDimAlpha,
+            widgetTransparentEnabled = appPreferences.widgetTransparentEnabled,
+            widgetBgOpacity = appPreferences.widgetBgOpacity,
             accountAvatarVersion = File(application.filesDir, ACCOUNT_AVATAR_FILE).takeIf { it.exists() }?.lastModified() ?: 0L,
             hasManualSemesterStartOverride = repository.hasSemesterStartOverride() ||
                 appPreferences.manualSemesterStartOverride != null,
@@ -1087,6 +1091,26 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun commitWidgetBgDimAlpha() {
+        viewModelScope.launch {
+            WidgetRefreshScheduler.refreshNowAndScheduleNext(getApplication())
+        }
+    }
+
+    fun setWidgetTransparentEnabled(enabled: Boolean) {
+        appPreferences.widgetTransparentEnabled = enabled
+        _uiState.update { it.copy(widgetTransparentEnabled = enabled) }
+        viewModelScope.launch {
+            WidgetRefreshScheduler.refreshNowAndScheduleNext(getApplication())
+        }
+    }
+
+    fun setWidgetBgOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0f, 1f)
+        appPreferences.widgetBgOpacity = clamped
+        _uiState.update { it.copy(widgetBgOpacity = clamped) }
+    }
+
+    fun commitWidgetBgOpacity() {
         viewModelScope.launch {
             WidgetRefreshScheduler.refreshNowAndScheduleNext(getApplication())
         }

@@ -153,6 +153,7 @@ import com.drift.schedule.data.weekdayChinese
 import com.drift.schedule.ui.theme.CourseColorTheme
 import com.drift.schedule.ui.theme.CoursePalette
 import com.drift.schedule.ui.theme.FloatingGlassBar
+import com.drift.schedule.ui.theme.LiquidGlassLensPill
 import com.drift.schedule.ui.theme.IosCircleIconButton
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.IosPillTextField
@@ -487,16 +488,35 @@ fun DriftScheduleScreen(
                         val maxOffsetPx = (tabWidthPx * (tabCount - 1)).coerceAtLeast(0f)
 
                         val indicatorOffsetPx = remember { Animatable(0f) }
+                        var isPressed by remember { mutableStateOf(false) }
                         var isDragging by remember { mutableStateOf(false) }
                         var hoverIndex by remember { mutableIntStateOf(selectedTabIndex) }
+                        val tabSurfaceLayer = rememberGraphicsLayer()
+                        val isInteractive = isPressed || isDragging
 
-                        val pillScale by animateFloatAsState(
-                            targetValue = if (isDragging) 1.05f else 1f,
+                        val pillScaleX by animateFloatAsState(
+                            targetValue = when {
+                                isDragging -> 1.11f
+                                isPressed -> 1.06f
+                                else -> 1f
+                            },
                             animationSpec = spring(
-                                dampingRatio = 0.65f,
+                                dampingRatio = 0.62f,
                                 stiffness = Spring.StiffnessMedium
                             ),
-                            label = "floatingTabBarScale"
+                            label = "floatingTabBarScaleX"
+                        )
+                        val pillScaleY by animateFloatAsState(
+                            targetValue = when {
+                                isDragging -> 1.08f
+                                isPressed -> 1.05f
+                                else -> 1f
+                            },
+                            animationSpec = spring(
+                                dampingRatio = 0.62f,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "floatingTabBarScaleY"
                         )
 
                         // Keep indicator synchronized on external/programmatic tab changes or width resize
@@ -523,6 +543,7 @@ fun DriftScheduleScreen(
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         val downX = down.position.x
+                                        isPressed = true
                                         var hasDragged = false
                                         var totalDragX = 0f
 
@@ -572,6 +593,7 @@ fun DriftScheduleScreen(
                                             }
                                         }
 
+                                        isPressed = false
                                         if (hasDragged) {
                                             isDragging = false
                                             val targetIdx = ((indicatorOffsetPx.value + tabWidthPx / 2f) / tabWidthPx)
@@ -605,10 +627,17 @@ fun DriftScheduleScreen(
                                     }
                                 }
                         ) {
-                            // Layer 1 (Bottom): Neutral gray Tabs (visible outside the moving glass filter)
+                            // Layer 1 (Bottom): Neutral gray Tabs captured for real-time lens refraction
                             val inactiveColor = if (palette.isDark) Color(0xFFAEAEB2) else Color(0xFF48484A)
                             Row(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawWithContent {
+                                        tabSurfaceLayer.record {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        drawLayer(tabSurfaceLayer)
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 tabs.forEach { tab ->
@@ -641,21 +670,20 @@ fun DriftScheduleScreen(
                                 }
                             }
 
-                            // Layer 2 (Middle): Soft neutral gray sliding indicator pill (distinct from crystal-clear glass outer shell)
-                            Box(
+                            // Layer 2 (Middle): iOS 26 Interactive Liquid Glass refractive lens pill
+                            LiquidGlassLensPill(
+                                backdropLayer = tabSurfaceLayer,
+                                relativeOffset = Offset(indicatorOffsetPx.value, 0f),
+                                liquidGlassEnabled = state.liquidGlassEnabled,
+                                isInteractive = isInteractive,
+                                cornerRadius = 27.dp,
+                                shape = CircleShape,
+                                scaleX = pillScaleX,
+                                scaleY = pillScaleY,
                                 modifier = Modifier
                                     .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
                                     .width(tabWidth)
                                     .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = pillScale
-                                        scaleY = pillScale
-                                    }
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (palette.isDark) Color.White.copy(alpha = if (isDragging) 0.16f else 0.13f)
-                                        else Color.Black.copy(alpha = if (isDragging) 0.09f else 0.07f)
-                                    )
                             )
 
                             // Layer 3 (Top): iOS Blue Tabs dynamically clipped to the moving capsule's exact real-time Path
@@ -665,8 +693,8 @@ fun DriftScheduleScreen(
                                     .drawWithContent {
                                         val cx = indicatorOffsetPx.value + tabWidthPx * 0.5f
                                         val cy = size.height * 0.5f
-                                        val scaledW = tabWidthPx * pillScale
-                                        val scaledH = size.height * pillScale
+                                        val scaledW = tabWidthPx * pillScaleX
+                                        val scaledH = size.height * pillScaleY
                                         val radius = scaledH * 0.5f
                                         val clip = Path().apply {
                                             addRoundRect(
@@ -1744,8 +1772,11 @@ private fun SpringSlidingWeekdayStrip(
         val maxOffsetPx = (cellWidthPx * 6f).coerceAtLeast(0f)
 
         val indicatorOffsetPx = remember { Animatable(selectedIndex * cellWidthPx) }
+        var isPressed by remember { mutableStateOf(false) }
         var isDragging by remember { mutableStateOf(false) }
         val latestWeekDays by rememberUpdatedState(weekDays)
+        val dateStripLayer = rememberGraphicsLayer()
+        val isInteractive = isPressed || isDragging
 
         LaunchedEffect(selectedIndex, cellWidthPx) {
             if (!isDragging) {
@@ -1760,8 +1791,12 @@ private fun SpringSlidingWeekdayStrip(
         }
 
         val pillScale by animateFloatAsState(
-            targetValue = if (isDragging) 1.07f else 1f,
-            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+            targetValue = when {
+                isDragging -> 1.11f
+                isPressed -> 1.06f
+                else -> 1f
+            },
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
             label = "weekdayLensScale"
         )
 
@@ -1773,6 +1808,7 @@ private fun SpringSlidingWeekdayStrip(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downX = down.position.x
+                        isPressed = true
                         var dragged = false
                         var latestX = downX
 
@@ -1793,6 +1829,7 @@ private fun SpringSlidingWeekdayStrip(
                             }
                         }
 
+                        isPressed = false
                         isDragging = false
                         val targetIdx = if (dragged) {
                             ((indicatorOffsetPx.value + cellWidthPx * 0.5f) / cellWidthPx)
@@ -1814,9 +1851,16 @@ private fun SpringSlidingWeekdayStrip(
                     }
                 }
         ) {
-            // Layer 1 (Bottom): Unselected dates (visible outside the moving Liquid Glass lens)
+            // Layer 1 (Bottom): Unselected dates captured for real-time lens refraction
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        dateStripLayer.record {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawLayer(dateStripLayer)
+                    },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 weekDays.forEach { day ->
@@ -1858,29 +1902,24 @@ private fun SpringSlidingWeekdayStrip(
                 }
             }
 
-            // Layer 2 (Middle): Draggable Liquid Glass indicator lens
+            // Layer 2 (Middle): iOS 26 Draggable Liquid Glass refractive indicator lens
             val capsuleShape = RoundedCornerShape(15.dp)
-            Box(
+            val hPadPx = with(density) { 3.dp.toPx() }
+            val vPadPx = with(density) { 2.dp.toPx() }
+            LiquidGlassLensPill(
+                backdropLayer = dateStripLayer,
+                relativeOffset = Offset(indicatorOffsetPx.value + hPadPx, vPadPx),
+                liquidGlassEnabled = liquidGlassEnabled,
+                isInteractive = isInteractive,
+                cornerRadius = 15.dp,
+                shape = capsuleShape,
+                scaleX = pillScale,
+                scaleY = pillScale,
                 modifier = Modifier
                     .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
                     .width(cellWidth)
                     .fillMaxSize()
                     .padding(horizontal = 3.dp, vertical = 2.dp)
-                    .graphicsLayer {
-                        scaleX = pillScale
-                        scaleY = pillScale
-                    }
-                    .clip(capsuleShape)
-                    .background(
-                        if (palette.isDark) Color.White.copy(alpha = if (isDragging) 0.17f else 0.14f)
-                        else Color.Black.copy(alpha = if (isDragging) 0.09f else 0.07f)
-                    )
-                    .border(
-                        width = if (liquidGlassEnabled) 0.5.dp else 0.dp,
-                        color = if (palette.isDark) Color.White.copy(alpha = if (isDragging) 0.24f else 0.12f)
-                        else Color.White.copy(alpha = if (isDragging) 0.75f else 0.55f),
-                        shape = capsuleShape
-                    )
             )
 
             // Layer 3 (Top): Pure iOS Blue dates dynamically clipped to the moving lens Path

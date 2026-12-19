@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -102,6 +103,7 @@ import com.drift.schedule.ui.theme.CourseColorTheme
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.IosPillTextField
 import com.drift.schedule.ui.theme.IosSwitch
+import com.drift.schedule.ui.theme.LiquidGlassSegmentedControl
 import com.drift.schedule.ui.theme.LiquidGlassSupport
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import java.io.File
@@ -2080,33 +2082,15 @@ private fun AppearanceSettingsContent(
 
     IosSettingsSection(title = "外观与主题") {
         val modes = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "纯黑夜间")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (palette.isDark) Color(0x1EFFFFFF) else Color(0x0F000000))
-                .padding(3.dp)
-        ) {
-            modes.forEach { (key, label) ->
-                val selected = state.themeMode == key
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) palette.solidCard else Color.Transparent)
-                        .clickable { viewModel.setThemeMode(key) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) palette.textPrimary else palette.textSecondary
-                    )
-                }
-            }
-        }
+        val selectedModeIdx = modes.indexOfFirst { it.first == state.themeMode }.coerceAtLeast(0)
+        LiquidGlassSegmentedControl(
+            options = modes.map { it.second },
+            selectedIndex = selectedModeIdx,
+            onSelect = { idx -> viewModel.setThemeMode(modes[idx].first) },
+            height = 38.dp,
+            cornerRadius = 12.dp,
+            fontSize = 13.dp
+        )
     }
 
     IosSettingsSection(title = "界面材质与配色") {
@@ -2139,33 +2123,16 @@ private fun AppearanceSettingsContent(
             color = palette.textPrimary
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (palette.isDark) Color(0x1CFFFFFF) else Color(0x0F000000))
-                .padding(3.dp)
-        ) {
-            CourseColorTheme.entries.forEach { theme ->
-                val active = state.courseColorTheme == theme
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) palette.solidCard else Color.Transparent)
-                        .clickable { viewModel.setCourseColorTheme(theme) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = theme.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) palette.textPrimary else palette.textSecondary
-                    )
-                }
-            }
-        }
+        val colorThemes = CourseColorTheme.entries
+        val selectedThemeIdx = colorThemes.indexOf(state.courseColorTheme).coerceAtLeast(0)
+        LiquidGlassSegmentedControl(
+            options = colorThemes.map { it.label },
+            selectedIndex = selectedThemeIdx,
+            onSelect = { idx -> viewModel.setCourseColorTheme(colorThemes[idx]) },
+            height = 36.dp,
+            cornerRadius = 12.dp,
+            fontSize = 12.dp
+        )
     }
 
     IosSettingsSection(title = "主页面课程表壁纸") {
@@ -2212,35 +2179,16 @@ private fun AppearanceSettingsContent(
         }
     }
 
-    IosSettingsSection(title = "桌面小组件壁纸与预览") {
-        // Real-time 2x2 / 4x2 / 4x4 preview size switcher
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (palette.isDark) Color(0x1EFFFFFF) else Color(0x0F000000))
-                .padding(3.dp)
-        ) {
-            listOf("2×2 极简", "4×2 标准", "4×4 全览").forEachIndexed { idx, label ->
-                val active = previewWidgetSize == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) palette.solidCard else Color.Transparent)
-                        .clickable { previewWidgetSize = idx }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.textPrimary else palette.textSecondary
-                    )
-                }
-            }
-        }
+    IosSettingsSection(title = "桌面小组件透明度与壁纸") {
+        // Real-time 2x2 / 4x2 / 4x4 preview size switcher (iOS 26 Liquid Glass Segmented Control)
+        LiquidGlassSegmentedControl(
+            options = listOf("2×2 极简", "4×2 标准", "4×4 全览"),
+            selectedIndex = previewWidgetSize,
+            onSelect = { previewWidgetSize = it },
+            height = 36.dp,
+            cornerRadius = 12.dp,
+            fontSize = 12.dp
+        )
         Spacer(modifier = Modifier.height(10.dp))
         val previewHeight = when (previewWidgetSize) {
             0 -> 96.dp
@@ -2248,41 +2196,124 @@ private fun AppearanceSettingsContent(
             else -> 148.dp
         }
         val previewCourses = state.cached.schedule.eventsOn(java.time.LocalDate.now()).take(if (previewWidgetSize == 2) 3 else 1)
+        val previewWallpaper = if (palette.isDark) {
+            Brush.linearGradient(
+                listOf(Color(0xFF1A2A4A), Color(0xFF2D1E42), Color(0xFF14353B))
+            )
+        } else {
+            Brush.linearGradient(
+                listOf(Color(0xFF9AC5FF), Color(0xFFD8B8FF), Color(0xFFA7E3D8))
+            )
+        }
+        val previewCardFill = if (!state.widgetTransparentEnabled) {
+            if (palette.isDark) Color(0xFF1C1C1E) else Color.White
+        } else {
+            if (palette.isDark) Color(0xFF121216).copy(alpha = state.widgetBgOpacity)
+            else Color.White.copy(alpha = state.widgetBgOpacity)
+        }
+        val previewBorder = if (state.widgetTransparentEnabled && state.liquidGlassEnabled) {
+            if (palette.isDark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.72f)
+        } else {
+            palette.solidCardBorder
+        }
+        // Simulated desktop wallpaper backdrop so transparency changes are visible live
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(previewHeight)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFFE9ECF2))
+                .clip(RoundedCornerShape(20.dp))
+                .background(previewWallpaper)
                 .padding(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = when (previewWidgetSize) {
-                        0 -> "2×2 小组件预览"
-                        1 -> "4×2 课表小组件预览"
-                        else -> "4×4 全天课表预览"
-                    },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.accent
-                )
-                if (previewCourses.isEmpty()) {
-                    Text(text = "今日无课 · 留一点时间给自己", fontSize = 13.sp, color = palette.textSecondary)
-                } else {
-                    previewCourses.forEach { ev ->
-                        Text(
-                            text = "${ev.timeRangeLabel()}  ${ev.title}  ${ev.room}",
-                            fontSize = 12.sp,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(previewHeight)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(previewCardFill)
+                    .border(BorderStroke(0.75.dp, previewBorder), RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = when (previewWidgetSize) {
+                            0 -> "2×2 小组件预览"
+                            1 -> "4×2 课表小组件预览"
+                            else -> "4×4 全天课表预览"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent
+                    )
+                    if (previewCourses.isEmpty()) {
+                        Text(text = "今日无课 · 留一点时间给自己", fontSize = 13.sp, color = palette.textSecondary)
+                    } else {
+                        previewCourses.forEach { ev ->
+                            Text(
+                                text = "${ev.timeRangeLabel()}  ${ev.title}  ${ev.room}",
+                                fontSize = 12.sp,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "小组件透明效果",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            IosSwitch(
+                checked = state.widgetTransparentEnabled,
+                onCheckedChange = { viewModel.setWidgetTransparentEnabled(it) }
+            )
+        }
+
+        if (state.widgetTransparentEnabled) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "背景不透明度（${(state.widgetBgOpacity * 100).toInt()}%）",
+                    fontSize = 13.sp,
+                    color = palette.textSecondary
+                )
+                Text(
+                    text = when {
+                        state.widgetBgOpacity <= 0.15f -> "全透玻璃"
+                        state.widgetBgOpacity >= 0.92f -> "实底卡片"
+                        else -> "磨砂玻璃"
+                    },
+                    fontSize = 12.sp,
+                    color = palette.accent,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Slider(
+                value = state.widgetBgOpacity,
+                onValueChange = { viewModel.setWidgetBgOpacity(it) },
+                onValueChangeFinished = { viewModel.commitWidgetBgOpacity() },
+                valueRange = 0f..1f
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+        Spacer(modifier = Modifier.height(8.dp))
         IosNavigationRow(
             icon = IosIcons.Photo,
             title = "从相册选择小组件壁纸",

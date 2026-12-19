@@ -81,6 +81,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getFloat(KEY_WIDGET_BG_DIM_ALPHA, 0.38f).coerceIn(0f, 0.78f)
         set(value) = prefs.edit().putFloat(KEY_WIDGET_BG_DIM_ALPHA, value.coerceIn(0f, 0.78f)).apply()
 
+    var widgetTransparentEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WIDGET_TRANSPARENT_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_WIDGET_TRANSPARENT_ENABLED, value).apply()
+
+    /**
+     * Widget card background opacity when transparent mode is enabled:
+     * 0.0f = crystal-clear full transparent glass, 0.62f = default iOS 26 frosted glass, 1.0f = opaque.
+     */
+    var widgetBgOpacity: Float
+        get() = prefs.getFloat(KEY_WIDGET_BG_OPACITY, 0.62f).coerceIn(0f, 1f)
+        set(value) = prefs.edit().putFloat(KEY_WIDGET_BG_OPACITY, value.coerceIn(0f, 1f)).apply()
+
     var mainBgDimAlpha: Float
         get() = prefs.getFloat(KEY_MAIN_BG_DIM_ALPHA, 0.25f).coerceIn(0f, 0.78f)
         set(value) = prefs.edit().putFloat(KEY_MAIN_BG_DIM_ALPHA, value.coerceIn(0f, 0.78f)).apply()
@@ -221,6 +233,8 @@ class AppPreferences(context: Context) {
         private const val KEY_PARTNER_NICKNAME = "partner_nickname"
         private const val KEY_SCHEDULE_VIEW_MODE = "schedule_view_mode"
         private const val KEY_WIDGET_BG_DIM_ALPHA = "widget_bg_dim_alpha"
+        private const val KEY_WIDGET_TRANSPARENT_ENABLED = "widget_transparent_enabled"
+        private const val KEY_WIDGET_BG_OPACITY = "widget_bg_opacity"
         private const val KEY_MAIN_BG_DIM_ALPHA = "main_bg_dim_alpha"
         private const val KEY_MAIN_BG_BLUR_RADIUS = "main_bg_blur_radius"
         private const val KEY_UTILITY_WATER_LOW_THRESHOLD = "utility_water_low_threshold"

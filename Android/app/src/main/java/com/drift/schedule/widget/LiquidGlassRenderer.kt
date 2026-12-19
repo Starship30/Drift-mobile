@@ -50,12 +50,17 @@ object LiquidGlassRenderer {
         isDark: Boolean,
         liquidGlassEnabled: Boolean = true
     ): Bitmap {
+        val prefs = AppPreferences(context)
+        val transparentEnabled = prefs.widgetTransparentEnabled
+        val bgOpacity = prefs.widgetBgOpacity.coerceIn(0f, 1f)
+        val useGlassSurface = liquidGlassEnabled && transparentEnabled
+
         val density = context.resources.displayMetrics.density.coerceIn(1f, 3.5f)
         val scale = density.coerceAtMost(2.5f)
         val w = (widthDp.coerceAtLeast(90f) * scale).toInt().coerceIn(200, 1080)
         val h = (heightDp.coerceAtLeast(90f) * scale).toInt().coerceIn(200, 1080)
         val radiusPx = cornerRadiusDp * scale
-        val strokePx = (if (liquidGlassEnabled) 0.6f else 0.5f) * scale
+        val strokePx = (if (useGlassSurface) 0.75f else 0.5f) * scale
 
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -74,7 +79,7 @@ object LiquidGlassRenderer {
             // 1. Center-crop & apply fast offscreen Gaussian-approximated blur to custom photo
             val cropped = cropToTarget(customPhoto, w, h)
             customPhoto.recycle()
-            val blurred = if (liquidGlassEnabled) {
+            val blurred = if (useGlassSurface) {
                 fastBoxBlur(cropped, radius = 6, passes = 2)
             } else {
                 cropped
@@ -83,18 +88,19 @@ object LiquidGlassRenderer {
                 cropped.recycle()
             }
 
-            val dimAlpha = AppPreferences(context).widgetBgDimAlpha
+            val dimAlpha = prefs.widgetBgDimAlpha
             val dstRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+            val effectiveOpacity = if (transparentEnabled) bgOpacity.coerceIn(0.15f, 1f) else 1f
             val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = ((1f - dimAlpha * 0.35f) * 255f).toInt().coerceIn(155, 236)
+                alpha = (effectiveOpacity * (1f - dimAlpha * 0.30f) * 255f).toInt().coerceIn(36, 255)
             }
             canvas.drawBitmap(blurred, null, dstRect, photoPaint)
             blurred.recycle()
 
-            // 2. Overlay exact App Top Header Liquid Glass veil + soft readability scrim
-            val baseVeilAlpha = if (isDark) 0.18f else 0.10f
-            val totalScrim = (baseVeilAlpha + 0.16f + dimAlpha * 0.58f).coerceIn(0.24f, 0.84f)
-            val scrimAlphaInt = (totalScrim * 255f).toInt().coerceIn(60, 216)
+            // 2. Overlay readability scrim (scales smoothly with custom opacity when transparent)
+            val baseVeilAlpha = if (isDark) 0.16f else 0.10f
+            val totalScrim = ((baseVeilAlpha + 0.14f + dimAlpha * 0.58f) * effectiveOpacity).coerceIn(0.08f, 0.86f)
+            val scrimAlphaInt = (totalScrim * 255f).toInt().coerceIn(20, 220)
             val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = if (isDark) {
@@ -105,37 +111,41 @@ object LiquidGlassRenderer {
             }
             canvas.drawRect(dstRect, scrimPaint)
 
-            if (liquidGlassEnabled) {
+            if (useGlassSurface) {
                 drawLiquidGlassSheen(canvas, w.toFloat(), h.toFloat(), isDark)
             }
             canvas.restore()
 
-            drawDirectionalRim(canvas, rect, radiusPx, strokePx, isDark, liquidGlassEnabled)
+            drawDirectionalRim(canvas, rect, radiusPx, strokePx, isDark, useGlassSurface)
             return bitmap
         }
 
-        // Default translucent Liquid Glass (matching App Top Header) or solid iOS card
+        // Default: custom transparency Liquid Glass OR 100% opaque solid iOS card when transparency is OFF
         canvas.save()
         canvas.clipPath(clipPath)
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = when {
-                // Translucent dark/light glass matching FloatingGlassBar over launcher wallpaper
-                liquidGlassEnabled && isDark -> Color.argb(104, 14, 14, 16)       // ~41% translucent obsidian
-                liquidGlassEnabled && !isDark -> Color.argb(156, 255, 255, 255)   // ~61% crystal white glass
-                !liquidGlassEnabled && isDark -> Color.argb(244, 28, 28, 30)      // iOS #1C1C1E
-                else -> Color.argb(250, 255, 255, 255)                            // iOS #FFFFFF
+            color = if (!transparentEnabled) {
+                // Transparency disabled -> 100% opaque native iOS card
+                if (isDark) Color.argb(255, 28, 28, 30) else Color.argb(255, 255, 255, 255)
+            } else {
+                val alphaInt = (bgOpacity * 255f).toInt().coerceIn(0, 255)
+                if (isDark) {
+                    Color.argb(alphaInt, 18, 18, 22)
+                } else {
+                    Color.argb(alphaInt, 255, 255, 255)
+                }
             }
         }
         canvas.drawRoundRect(rect, radiusPx, radiusPx, fillPaint)
 
-        if (liquidGlassEnabled) {
+        if (useGlassSurface) {
             drawLiquidGlassSheen(canvas, w.toFloat(), h.toFloat(), isDark)
         }
         canvas.restore()
 
-        drawDirectionalRim(canvas, rect, radiusPx, strokePx, isDark, liquidGlassEnabled)
+        drawDirectionalRim(canvas, rect, radiusPx, strokePx, isDark, useGlassSurface)
         return bitmap
     }
 
@@ -185,10 +195,11 @@ object LiquidGlassRenderer {
                         0f,
                         rect.bottom,
                         intArrayOf(
-                            Color.argb(46, 255, 255, 255), // White 0.18f
-                            Color.argb(0, 255, 255, 255)   // Transparent
+                            Color.argb(66, 255, 255, 255), // White 0.26f
+                            Color.argb(12, 255, 255, 255),
+                            Color.argb(26, 255, 255, 255)
                         ),
-                        floatArrayOf(0f, 1f),
+                        floatArrayOf(0f, 0.55f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 } else {
@@ -198,9 +209,9 @@ object LiquidGlassRenderer {
                         0f,
                         rect.bottom,
                         intArrayOf(
-                            Color.argb(89, 255, 255, 255), // White 0.35f
-                            Color.argb(0, 255, 255, 255),  // Transparent
-                            Color.argb(15, 0, 0, 0)        // Black 0.06f
+                            Color.argb(132, 255, 255, 255), // White 0.52f
+                            Color.argb(24, 255, 255, 255),
+                            Color.argb(20, 0, 0, 0)         // Black 0.08f
                         ),
                         floatArrayOf(0f, 0.5f, 1f),
                         Shader.TileMode.CLAMP

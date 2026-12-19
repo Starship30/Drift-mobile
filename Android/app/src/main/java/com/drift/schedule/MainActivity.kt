@@ -36,7 +36,10 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
-            DriftScheduleTheme(darkTheme = darkTheme) {
+            DriftScheduleTheme(
+                darkTheme = darkTheme,
+                liquidGlassEnabled = uiState.liquidGlassEnabled
+            ) {
                 DriftScheduleScreen(
                     viewModel = vm,
                     navRequest = navRequest
