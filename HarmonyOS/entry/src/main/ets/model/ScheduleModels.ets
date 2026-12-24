@@ -164,6 +164,8 @@ export interface DriftAppConfig {
   backgroundBlurRadius: number;
   widgetOverlayOpacity: number;
   widgetBlurRadius: number;
+  widgetTransparentEnabled?: boolean;
+  widgetBgOpacity?: number;
   courseColorTheme: string;
   appearanceMode: string;
   classReminderEnabled: boolean;
@@ -1035,6 +1037,8 @@ export function createDefaultAppConfig(deviceId: string = 'preview-device'): Dri
     backgroundBlurRadius: 0,
     widgetOverlayOpacity: 0.30,
     widgetBlurRadius: 0,
+    widgetTransparentEnabled: true,
+    widgetBgOpacity: 0.62,
     courseColorTheme: 'apple',
     appearanceMode: 'system',
     classReminderEnabled: true,

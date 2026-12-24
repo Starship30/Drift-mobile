@@ -26,6 +26,8 @@ public enum AppConstants {
         public static let appBgDimAlpha = "app_bg_dim_alpha"
         public static let appBgBlurRadius = "app_bg_blur_radius"
         public static let widgetBgDimAlpha = "widget_bg_dim_alpha"
+        public static let widgetTransparentEnabled = "widget_transparent_enabled"
+        public static let widgetBgOpacity = "widget_bg_opacity"
         public static let bgBlurRadius = "bg_blur_radius"
         public static let courseColorTheme = "course_color_theme"
         public static let themeMode = "theme_mode"

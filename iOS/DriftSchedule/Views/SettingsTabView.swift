@@ -1092,7 +1092,28 @@ private struct AppearanceWidgetSettingsView: View {
             }
             .listRowBackground(rowBg)
 
-            Section("桌面小组件壁纸") {
+            Section("桌面小组件透明度与壁纸") {
+                Toggle("小组件透明效果", isOn: $viewModel.widgetTransparentEnabled)
+
+                if viewModel.widgetTransparentEnabled {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("背景不透明度")
+                            Spacer()
+                            Text("\(Int(viewModel.widgetBgOpacity * 100))%")
+                                .foregroundStyle(.secondary)
+                            Text(
+                                viewModel.widgetBgOpacity <= 0.15
+                                    ? "全透玻璃"
+                                    : (viewModel.widgetBgOpacity >= 0.92 ? "实底卡片" : "磨砂玻璃")
+                            )
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                        }
+                        Slider(value: $viewModel.widgetBgOpacity, in: 0...1)
+                    }
+                }
+
                 PhotosPicker(selection: $widgetPhotoItem, matching: .images) {
                     Label(
                         hasWidgetWallpaper ? "更换小组件壁纸并裁剪" : "从相册选择小组件壁纸",
@@ -1216,21 +1237,27 @@ private struct AppearanceWidgetSettingsView: View {
     }
 
     private var widgetPreviewBackdrop: some View {
-        GeometryReader { geo in
-            if let img = viewModel.customBackgroundImage {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                    .blur(radius: viewModel.bgBlurRadius * 0.5)
-                    .overlay(Color.black.opacity(viewModel.widgetBgDimAlpha))
-            } else {
+        let effectiveOpacity = viewModel.widgetTransparentEnabled ? viewModel.widgetBgOpacity : 1.0
+        return GeometryReader { geo in
+            ZStack {
                 LinearGradient(
-                    colors: [Color.accentColor.opacity(0.28), Color.purple.opacity(0.22)],
+                    colors: [Color.accentColor.opacity(0.32), Color.purple.opacity(0.28), Color.mint.opacity(0.24)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+                if let img = viewModel.customBackgroundImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: viewModel.bgBlurRadius * 0.5)
+                        .overlay(Color.black.opacity(viewModel.widgetBgDimAlpha))
+                        .opacity(effectiveOpacity)
+                } else {
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                        .opacity(effectiveOpacity)
+                }
             }
         }
     }

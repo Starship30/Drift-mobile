@@ -154,6 +154,8 @@ struct Index {
       backgroundBlurRadius: this.appConfig.backgroundBlurRadius,
       widgetOverlayOpacity: this.appConfig.widgetOverlayOpacity,
       widgetBlurRadius: this.appConfig.widgetBlurRadius,
+      widgetTransparentEnabled: this.appConfig.widgetTransparentEnabled ?? true,
+      widgetBgOpacity: this.appConfig.widgetBgOpacity ?? 0.62,
       courseColorTheme: this.appConfig.courseColorTheme,
       appearanceMode: this.appConfig.appearanceMode,
       classReminderEnabled: this.appConfig.classReminderEnabled,

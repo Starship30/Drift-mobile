@@ -211,6 +211,8 @@ export struct SettingsView {
       backgroundBlurRadius: this.config.backgroundBlurRadius,
       widgetOverlayOpacity: this.config.widgetOverlayOpacity,
       widgetBlurRadius: this.config.widgetBlurRadius,
+      widgetTransparentEnabled: this.config.widgetTransparentEnabled ?? true,
+      widgetBgOpacity: this.config.widgetBgOpacity ?? 0.62,
       courseColorTheme: this.config.courseColorTheme,
       appearanceMode: this.config.appearanceMode,
       classReminderEnabled: this.config.classReminderEnabled,
@@ -1265,9 +1267,60 @@ export struct SettingsView {
       .backgroundColor($r('app.color.drift_surface_elevated'))
       .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
 
-      // 桌面小组件预览卡片（对应截图 5）
-      this.buildSectionLabel('桌面小组件预览')
+      // 桌面小组件透明度与预览
+      this.buildSectionLabel('桌面小组件透明度与预览')
       Column({ space: 12 }) {
+        SettingsToggleRow({
+          label: '小组件透明效果',
+          isOn: this.config.widgetTransparentEnabled !== false,
+          onChange: (checked: boolean) => {
+            const next: DriftAppConfig = this.cloneConfig();
+            next.widgetTransparentEnabled = checked;
+            this.onUpdateConfig(next);
+          }
+        })
+
+        if (this.config.widgetTransparentEnabled !== false) {
+          Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+          Column({ space: 2 }) {
+            Row({ space: 8 }) {
+              Text('背景不透明度')
+                .fontSize(14)
+                .fontColor($r('app.color.drift_text_primary'))
+              Blank()
+              Text(`${Math.round((this.config.widgetBgOpacity ?? 0.62) * 100)}%`)
+                .fontSize(13.5)
+                .fontColor($r('app.color.drift_text_secondary'))
+              Text(
+                (this.config.widgetBgOpacity ?? 0.62) <= 0.15
+                  ? '全透玻璃'
+                  : ((this.config.widgetBgOpacity ?? 0.62) >= 0.92 ? '实底卡片' : '磨砂玻璃')
+              )
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.drift_accent'))
+            }
+            .width('100%')
+
+            Slider({
+              value: Math.round((this.config.widgetBgOpacity ?? 0.62) * 100),
+              min: 0,
+              max: 100,
+              step: 2,
+              style: SliderStyle.OutSet
+            })
+              .selectedColor($r('app.color.drift_accent'))
+              .onChange((val: number) => {
+                const next: DriftAppConfig = this.cloneConfig();
+                next.widgetBgOpacity = val / 100;
+                this.onUpdateConfig(next);
+              })
+          }
+          .width('100%')
+        }
+
+        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+
         Row({ space: 4 }) {
           Button('2×2', { type: ButtonType.Capsule })
             .layoutWeight(1)
@@ -1386,6 +1439,7 @@ export struct SettingsView {
           angle: 135,
           colors: [['#1E293B', 0.0], ['#312E81', 0.55], ['#4C1D95', 1.0]]
         })
+        .opacity(this.config.widgetTransparentEnabled === false ? 1.0 : Math.max(0.22, this.config.widgetBgOpacity ?? 0.62))
         .border({ width: 1, color: '#33FFFFFF' })
       }
       .alignItems(HorizontalAlign.Center)

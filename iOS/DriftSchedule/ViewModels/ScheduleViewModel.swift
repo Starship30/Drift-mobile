@@ -64,6 +64,12 @@ public final class ScheduleViewModel: ObservableObject {
     @Published public var widgetBgDimAlpha: Double {
         didSet { SharedDataStore.shared.widgetBgDimAlpha = widgetBgDimAlpha }
     }
+    @Published public var widgetTransparentEnabled: Bool {
+        didSet { SharedDataStore.shared.widgetTransparentEnabled = widgetTransparentEnabled }
+    }
+    @Published public var widgetBgOpacity: Double {
+        didSet { SharedDataStore.shared.widgetBgOpacity = widgetBgOpacity }
+    }
     @Published public var bgBlurRadius: Double {
         didSet { SharedDataStore.shared.bgBlurRadius = bgBlurRadius }
     }
@@ -167,6 +173,8 @@ public final class ScheduleViewModel: ObservableObject {
         self.customBackgroundImage = store.loadCustomBackgroundImage()
         self.userAvatarImage = store.loadUserAvatarImage()
         self.widgetBgDimAlpha = store.widgetBgDimAlpha
+        self.widgetTransparentEnabled = store.widgetTransparentEnabled
+        self.widgetBgOpacity = store.widgetBgOpacity
         self.bgBlurRadius = store.bgBlurRadius
         self.classReminderEnabled = store.classReminderEnabled
         self.classReminderMinutes = store.classReminderMinutes

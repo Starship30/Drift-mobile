@@ -31,6 +31,8 @@ const KEY_PARTNER_NAME = 'partner_name';
 const KEY_BG_BLUR_RADIUS = 'bg_blur_radius';
 const KEY_WIDGET_OVERLAY = 'widget_overlay_opacity';
 const KEY_WIDGET_BLUR = 'widget_blur_radius';
+const KEY_WIDGET_TRANSPARENT = 'widget_transparent_enabled';
+const KEY_WIDGET_BG_OPACITY = 'widget_bg_opacity';
 const KEY_COLOR_THEME = 'course_color_theme';
 const KEY_APPEARANCE_MODE = 'appearance_mode';
 const KEY_REMINDER_MINS = 'reminder_minutes_before';
@@ -157,6 +159,8 @@ export class ScheduleStore {
         backgroundBlurRadius: this.memoryConfig.backgroundBlurRadius,
         widgetOverlayOpacity: this.memoryConfig.widgetOverlayOpacity,
         widgetBlurRadius: this.memoryConfig.widgetBlurRadius,
+        widgetTransparentEnabled: this.memoryConfig.widgetTransparentEnabled ?? true,
+        widgetBgOpacity: this.memoryConfig.widgetBgOpacity ?? 0.62,
         courseColorTheme: this.memoryConfig.courseColorTheme,
         appearanceMode: this.memoryConfig.appearanceMode,
         classReminderEnabled: this.memoryConfig.classReminderEnabled,
@@ -187,6 +191,8 @@ export class ScheduleStore {
       backgroundBlurRadius: this.readNumber(KEY_BG_BLUR_RADIUS, this.memoryConfig.backgroundBlurRadius),
       widgetOverlayOpacity: this.readNumber(KEY_WIDGET_OVERLAY, this.memoryConfig.widgetOverlayOpacity),
       widgetBlurRadius: this.readNumber(KEY_WIDGET_BLUR, this.memoryConfig.widgetBlurRadius),
+      widgetTransparentEnabled: this.readBoolean(KEY_WIDGET_TRANSPARENT, this.memoryConfig.widgetTransparentEnabled ?? true),
+      widgetBgOpacity: this.readNumber(KEY_WIDGET_BG_OPACITY, this.memoryConfig.widgetBgOpacity ?? 0.62),
       courseColorTheme: this.readString(KEY_COLOR_THEME, this.memoryConfig.courseColorTheme),
       appearanceMode: this.readString(KEY_APPEARANCE_MODE, this.memoryConfig.appearanceMode),
       classReminderEnabled: this.readBoolean(KEY_CLASS_REMINDER, this.memoryConfig.classReminderEnabled),
@@ -218,6 +224,8 @@ export class ScheduleStore {
       backgroundBlurRadius: config.backgroundBlurRadius,
       widgetOverlayOpacity: config.widgetOverlayOpacity,
       widgetBlurRadius: config.widgetBlurRadius,
+      widgetTransparentEnabled: config.widgetTransparentEnabled ?? true,
+      widgetBgOpacity: config.widgetBgOpacity ?? 0.62,
       courseColorTheme: config.courseColorTheme,
       appearanceMode: config.appearanceMode,
       classReminderEnabled: config.classReminderEnabled,
@@ -250,6 +258,8 @@ export class ScheduleStore {
       this.pref.putSync(KEY_BG_BLUR_RADIUS, config.backgroundBlurRadius);
       this.pref.putSync(KEY_WIDGET_OVERLAY, config.widgetOverlayOpacity);
       this.pref.putSync(KEY_WIDGET_BLUR, config.widgetBlurRadius);
+      this.pref.putSync(KEY_WIDGET_TRANSPARENT, config.widgetTransparentEnabled ?? true);
+      this.pref.putSync(KEY_WIDGET_BG_OPACITY, config.widgetBgOpacity ?? 0.62);
       this.pref.putSync(KEY_COLOR_THEME, config.courseColorTheme);
       this.pref.putSync(KEY_APPEARANCE_MODE, config.appearanceMode);
       this.pref.putSync(KEY_CLASS_REMINDER, config.classReminderEnabled);

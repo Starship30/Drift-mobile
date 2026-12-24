@@ -78,6 +78,8 @@ public struct WidgetSyncPayload: Codable {
     public let waterThreshold: Double?
     public let liquidGlassEnabled: Bool
     public let widgetBgDimAlpha: Double
+    public let widgetTransparentEnabled: Bool?
+    public let widgetBgOpacity: Double?
     public let bgBlurRadius: Double
     public let shareApiBaseUrl: String
     public let updatedAtMillis: Int64
@@ -93,6 +95,8 @@ public struct WidgetSyncPayload: Codable {
         waterThreshold: Double? = nil,
         liquidGlassEnabled: Bool,
         widgetBgDimAlpha: Double,
+        widgetTransparentEnabled: Bool? = nil,
+        widgetBgOpacity: Double? = nil,
         bgBlurRadius: Double,
         shareApiBaseUrl: String,
         updatedAtMillis: Int64
@@ -107,6 +111,8 @@ public struct WidgetSyncPayload: Codable {
         self.waterThreshold = waterThreshold
         self.liquidGlassEnabled = liquidGlassEnabled
         self.widgetBgDimAlpha = widgetBgDimAlpha
+        self.widgetTransparentEnabled = widgetTransparentEnabled
+        self.widgetBgOpacity = widgetBgOpacity
         self.bgBlurRadius = bgBlurRadius
         self.shareApiBaseUrl = shareApiBaseUrl
         self.updatedAtMillis = updatedAtMillis

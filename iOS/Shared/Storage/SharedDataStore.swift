@@ -177,6 +177,43 @@ public final class SharedDataStore: @unchecked Sendable {
         }
     }
 
+    public var widgetTransparentEnabled: Bool {
+        get {
+            if defaults.object(forKey: AppConstants.PrefKey.widgetTransparentEnabled) == nil { return true }
+            return defaults.bool(forKey: AppConstants.PrefKey.widgetTransparentEnabled)
+        }
+        set {
+            defaults.set(newValue, forKey: AppConstants.PrefKey.widgetTransparentEnabled)
+            syncWidgetPayloadToKeychain()
+            reloadWidgets()
+        }
+    }
+
+    public var widgetBgOpacity: Double {
+        get {
+            if defaults.object(forKey: AppConstants.PrefKey.widgetBgOpacity) == nil { return 0.62 }
+            return min(max(defaults.double(forKey: AppConstants.PrefKey.widgetBgOpacity), 0.0), 1.0)
+        }
+        set {
+            defaults.set(min(max(newValue, 0.0), 1.0), forKey: AppConstants.PrefKey.widgetBgOpacity)
+            syncWidgetPayloadToKeychain()
+            reloadWidgets()
+        }
+    }
+
+    public func resolveWidgetAppearance() -> (transparentEnabled: Bool, bgOpacity: Double) {
+        if isUsingSharedAppGroup {
+            return (widgetTransparentEnabled, widgetBgOpacity)
+        }
+        if let kc = WidgetSyncKeychain.shared.load() {
+            return (
+                kc.widgetTransparentEnabled ?? widgetTransparentEnabled,
+                min(max(kc.widgetBgOpacity ?? widgetBgOpacity, 0.0), 1.0)
+            )
+        }
+        return (widgetTransparentEnabled, widgetBgOpacity)
+    }
+
     public var bgBlurRadius: Double {
         get {
             if defaults.object(forKey: AppConstants.PrefKey.bgBlurRadius) == nil { return 0.0 }
@@ -463,6 +500,8 @@ public final class SharedDataStore: @unchecked Sendable {
             waterThreshold: utilityWaterLowThreshold,
             liquidGlassEnabled: liquidGlassEnabled,
             widgetBgDimAlpha: widgetBgDimAlpha,
+            widgetTransparentEnabled: widgetTransparentEnabled,
+            widgetBgOpacity: widgetBgOpacity,
             bgBlurRadius: bgBlurRadius,
             shareApiBaseUrl: shareApiBaseUrl,
             updatedAtMillis: Int64(Date().timeIntervalSince1970 * 1000)

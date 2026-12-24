@@ -10,6 +10,8 @@ struct ScheduleWidgetEntry: TimelineEntry {
     let dimAlpha: Double
     let blurRadius: Double
     let liquidGlassEnabled: Bool
+    var transparentEnabled: Bool = true
+    var bgOpacity: Double = 0.62
     let dataSource: WidgetDataSource
     var syncError: String? = nil
     var diagnosticCode: String? = nil
@@ -61,6 +63,7 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
 
     private func buildLocalEntry(now: Date, recordHeartbeat: Bool) -> ScheduleWidgetEntry {
         let store = SharedDataStore.shared
+        let appearance = store.resolveWidgetAppearance()
         let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
         let result = store.loadScheduleForWidgetDetailed()
 
@@ -80,6 +83,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                 dimAlpha: shared.dimAlpha,
                 blurRadius: shared.blurRadius,
                 liquidGlassEnabled: shared.liquidGlass,
+                transparentEnabled: appearance.transparentEnabled,
+                bgOpacity: appearance.bgOpacity,
                 dataSource: shared.source
             )
         }
@@ -99,6 +104,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
             liquidGlassEnabled: store.liquidGlassEnabled,
+            transparentEnabled: appearance.transparentEnabled,
+            bgOpacity: appearance.bgOpacity,
             dataSource: .none,
             diagnosticCode: result.diagnostics.shortCode
         )
@@ -106,6 +113,7 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
 
     private func buildTimelineEntry(configuration: ScheduleWidgetConfigIntent, now: Date) async -> ScheduleWidgetEntry {
         let store = SharedDataStore.shared
+        let appearance = store.resolveWidgetAppearance()
         let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
 
         // Priority 1 (App Group) -> Priority 2 (Shared Keychain)
@@ -124,6 +132,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                 dimAlpha: shared.dimAlpha,
                 blurRadius: shared.blurRadius,
                 liquidGlassEnabled: shared.liquidGlass,
+                transparentEnabled: appearance.transparentEnabled,
+                bgOpacity: appearance.bgOpacity,
                 dataSource: shared.source
             )
         }
@@ -149,6 +159,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                         dimAlpha: store.widgetBgDimAlpha,
                         blurRadius: store.bgBlurRadius,
                         liquidGlassEnabled: store.liquidGlassEnabled,
+                        transparentEnabled: appearance.transparentEnabled,
+                        bgOpacity: appearance.bgOpacity,
                         dataSource: .widgetConfig
                     )
                 }
@@ -167,6 +179,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
                     dimAlpha: store.widgetBgDimAlpha,
                     blurRadius: store.bgBlurRadius,
                     liquidGlassEnabled: store.liquidGlassEnabled,
+                    transparentEnabled: appearance.transparentEnabled,
+                    bgOpacity: appearance.bgOpacity,
                     dataSource: .none,
                     syncError: errMsg,
                     diagnosticCode: result.diagnostics.shortCode
@@ -188,6 +202,8 @@ struct ScheduleIntentWidgetProvider: AppIntentTimelineProvider {
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
             liquidGlassEnabled: store.liquidGlassEnabled,
+            transparentEnabled: appearance.transparentEnabled,
+            bgOpacity: appearance.bgOpacity,
             dataSource: .none,
             diagnosticCode: result.diagnostics.shortCode
         )
@@ -216,6 +232,7 @@ struct ScheduleStaticWidgetProvider: TimelineProvider {
 
     private func buildEntry(now: Date, recordHeartbeat: Bool) -> ScheduleWidgetEntry {
         let store = SharedDataStore.shared
+        let appearance = store.resolveWidgetAppearance()
         let bgImage = store.loadWidgetBackgroundImage(maxPixelSize: 720)
         let result = store.loadScheduleForWidgetDetailed()
         if let shared = result.data {
@@ -234,6 +251,8 @@ struct ScheduleStaticWidgetProvider: TimelineProvider {
                 dimAlpha: shared.dimAlpha,
                 blurRadius: shared.blurRadius,
                 liquidGlassEnabled: shared.liquidGlass,
+                transparentEnabled: appearance.transparentEnabled,
+                bgOpacity: appearance.bgOpacity,
                 dataSource: shared.source
             )
         }
@@ -252,6 +271,8 @@ struct ScheduleStaticWidgetProvider: TimelineProvider {
             dimAlpha: store.widgetBgDimAlpha,
             blurRadius: store.bgBlurRadius,
             liquidGlassEnabled: store.liquidGlassEnabled,
+            transparentEnabled: appearance.transparentEnabled,
+            bgOpacity: appearance.bgOpacity,
             dataSource: .none,
             diagnosticCode: result.diagnostics.shortCode
         )
@@ -277,14 +298,17 @@ struct ScheduleWidgetView: View {
             }
         }
         .adaptiveWidgetBackground {
+            let effectiveOpacity = entry.transparentEnabled ? entry.bgOpacity : 1.0
             if let img = entry.backgroundImage {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
                     .blur(radius: entry.blurRadius * 0.5)
                     .overlay(Color.black.opacity(entry.dimAlpha))
+                    .opacity(effectiveOpacity)
             } else {
                 Color(uiColor: .secondarySystemBackground)
+                    .opacity(effectiveOpacity)
             }
         }
     }
