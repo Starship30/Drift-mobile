@@ -2089,7 +2089,8 @@ private fun AppearanceSettingsContent(
             onSelect = { idx -> viewModel.setThemeMode(modes[idx].first) },
             height = 38.dp,
             cornerRadius = 12.dp,
-            fontSize = 13.dp
+            fontSize = 13.dp,
+            surroundingColor = palette.solidCard
         )
     }
 
@@ -2131,7 +2132,8 @@ private fun AppearanceSettingsContent(
             onSelect = { idx -> viewModel.setCourseColorTheme(colorThemes[idx]) },
             height = 36.dp,
             cornerRadius = 12.dp,
-            fontSize = 12.dp
+            fontSize = 12.dp,
+            surroundingColor = palette.solidCard
         )
     }
 
@@ -2187,7 +2189,8 @@ private fun AppearanceSettingsContent(
             onSelect = { previewWidgetSize = it },
             height = 36.dp,
             cornerRadius = 12.dp,
-            fontSize = 12.dp
+            fontSize = 12.dp,
+            surroundingColor = palette.solidCard
         )
         Spacer(modifier = Modifier.height(10.dp))
         val previewHeight = when (previewWidgetSize) {

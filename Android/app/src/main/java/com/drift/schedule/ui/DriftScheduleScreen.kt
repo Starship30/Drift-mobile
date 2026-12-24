@@ -81,6 +81,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,6 +134,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -153,13 +155,15 @@ import com.drift.schedule.data.weekdayChinese
 import com.drift.schedule.ui.theme.CourseColorTheme
 import com.drift.schedule.ui.theme.CoursePalette
 import com.drift.schedule.ui.theme.FloatingGlassBar
-import com.drift.schedule.ui.theme.LiquidGlassLensPill
+import com.drift.schedule.ui.theme.LiquidGlassDropletOverlay
 import com.drift.schedule.ui.theme.IosCircleIconButton
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.IosPillTextField
 import com.drift.schedule.ui.theme.LiquidGlassSupport
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import com.drift.schedule.ui.theme.iosCardSurface
+import com.drift.schedule.ui.theme.lerpFloat
+import com.drift.schedule.ui.theme.rememberLiquidGlassDropletPhysics
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -460,184 +464,219 @@ fun DriftScheduleScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                FloatingGlassBar(
-                    backdropLayer = tabBackdropLayer,
-                    backdropRootOffset = tabBackdropRootOffset,
-                    liquidGlassEnabled = state.liquidGlassEnabled,
-                    cornerRadius = 31.dp,
-                    shape = CircleShape,
+                val tabs = DriftTab.entries
+                val selectedTabIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+                val coroutineScope = rememberCoroutineScope()
+                val haptic = LocalHapticFeedback.current
+                val touchSlop = LocalViewConfiguration.current.touchSlop
+                val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 10.dp)
+                val barCompositeLayer = rememberGraphicsLayer()
+                var barRootOffset by remember { mutableStateOf(Offset.Zero) }
+                val isDropletActive by remember(state.liquidGlassEnabled) {
+                    derivedStateOf { state.liquidGlassEnabled && physics.morph.value > 0.005f }
+                }
+
+                val barHeightDp = 62.dp
+                val innerPadDp = 4.dp
+                val barHeightPx = with(density) { barHeightDp.toPx() }
+                val innerPadPx = with(density) { innerPadDp.toPx() }
+                val innerHeightPx = (barHeightPx - innerPadPx * 2f).coerceAtLeast(1f)
+                val restPillColor = if (palette.isDark) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    Color.Black.copy(alpha = 0.068f)
+                }
+
+                BoxWithConstraints(
                     modifier = Modifier
                         .widthIn(max = 440.dp)
                         .fillMaxWidth()
-                        .height(62.dp)
+                        .height(barHeightDp)
+                        .onGloballyPositioned { coords ->
+                            barRootOffset = coords.positionInRoot()
+                        }
+                        .graphicsLayer {
+                            val shift = physics.overscrollPx.value * 0.26f
+                            translationX = shift
+                            val edgeRatio = if (physics.maxOverscrollPx > 0f) {
+                                (abs(physics.overscrollPx.value) / physics.maxOverscrollPx).coerceIn(0f, 1f)
+                            } else 0f
+                            scaleX = 1f + edgeRatio * 0.018f
+                        }
                 ) {
-                    val tabs = DriftTab.entries
-                    val selectedTabIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
-                    val coroutineScope = rememberCoroutineScope()
-                    val haptic = LocalHapticFeedback.current
-                    val touchSlop = LocalViewConfiguration.current.touchSlop
+                    val tabCount = tabs.size
+                    val tabWidth = (maxWidth - innerPadDp * 2) / tabCount
+                    val tabWidthPx = with(density) { tabWidth.toPx() }
+                    val maxOffsetPx = (tabWidthPx * (tabCount - 1)).coerceAtLeast(0f)
 
-                    BoxWithConstraints(
+                    val indicatorOffsetPx = remember { Animatable(selectedTabIndex * tabWidthPx) }
+                    var isDragging by remember { mutableStateOf(false) }
+                    var hoverIndex by remember { mutableIntStateOf(selectedTabIndex) }
+
+                    // Keep indicator synchronized on external/programmatic tab changes or width resize
+                    LaunchedEffect(selectedTabIndex, tabWidthPx) {
+                        if (!isDragging && tabWidthPx > 0f) {
+                            hoverIndex = selectedTabIndex
+                            indicatorOffsetPx.animateTo(
+                                targetValue = tabWidthPx * selectedTabIndex,
+                                animationSpec = spring(
+                                    dampingRatio = 0.72f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    }
+
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(4.dp)
-                    ) {
-                        val tabCount = tabs.size
-                        val tabWidth = maxWidth / tabCount
-                        val tabWidthPx = with(density) { tabWidth.toPx() }
-                        val maxOffsetPx = (tabWidthPx * (tabCount - 1)).coerceAtLeast(0f)
+                            .pointerInput(tabWidthPx, tabCount) {
+                                if (tabWidthPx <= 0f) return@pointerInput
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val downX = (down.position.x - innerPadPx).coerceIn(0f, maxOffsetPx + tabWidthPx)
+                                    physics.onPressDown()
+                                    var hasDragged = false
+                                    var totalDragX = 0f
+                                    var unclampedX = indicatorOffsetPx.value
+                                    var lastTimeMs = down.uptimeMillis
 
-                        val indicatorOffsetPx = remember { Animatable(0f) }
-                        var isPressed by remember { mutableStateOf(false) }
-                        var isDragging by remember { mutableStateOf(false) }
-                        var hoverIndex by remember { mutableIntStateOf(selectedTabIndex) }
-                        val tabSurfaceLayer = rememberGraphicsLayer()
-                        val isInteractive = isPressed || isDragging
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
 
-                        val pillScaleX by animateFloatAsState(
-                            targetValue = when {
-                                isDragging -> 1.11f
-                                isPressed -> 1.06f
-                                else -> 1f
-                            },
-                            animationSpec = spring(
-                                dampingRatio = 0.62f,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "floatingTabBarScaleX"
-                        )
-                        val pillScaleY by animateFloatAsState(
-                            targetValue = when {
-                                isDragging -> 1.08f
-                                isPressed -> 1.05f
-                                else -> 1f
-                            },
-                            animationSpec = spring(
-                                dampingRatio = 0.62f,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "floatingTabBarScaleY"
-                        )
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            break
+                                        }
 
-                        // Keep indicator synchronized on external/programmatic tab changes or width resize
-                        LaunchedEffect(selectedTabIndex, tabWidthPx) {
-                            if (!isDragging && tabWidthPx > 0f) {
-                                hoverIndex = selectedTabIndex
-                                indicatorOffsetPx.animateTo(
-                                    targetValue = tabWidthPx * selectedTabIndex,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
+                                        val dx = change.positionChange().x
+                                        val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                        lastTimeMs = change.uptimeMillis
+                                        totalDragX += dx
+
+                                        if (!hasDragged && abs(totalDragX) > touchSlop) {
+                                            hasDragged = true
+                                            isDragging = true
+                                            // If user began dragging outside the active pill, snap pill to finger center
+                                            val grabbedInsidePill = downX in indicatorOffsetPx.value..(indicatorOffsetPx.value + tabWidthPx)
+                                            unclampedX = if (grabbedInsidePill) {
+                                                indicatorOffsetPx.value + totalDragX
+                                            } else {
+                                                (change.position.x - innerPadPx) - tabWidthPx * 0.5f
+                                            }
+                                            val excess = when {
+                                                unclampedX < 0f -> unclampedX
+                                                unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                                else -> 0f
+                                            }
+                                            physics.onDragStep(totalDragX, dtMs, excess)
+                                            val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                            coroutineScope.launch {
+                                                indicatorOffsetPx.snapTo(clamped)
+                                            }
+                                            val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                            if (idx != hoverIndex) {
+                                                hoverIndex = idx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            change.consume()
+                                        } else if (hasDragged && dx != 0f) {
+                                            unclampedX += dx
+                                            val excess = when {
+                                                unclampedX < 0f -> unclampedX
+                                                unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                                else -> 0f
+                                            }
+                                            physics.onDragStep(dx, dtMs, excess)
+                                            val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                            coroutineScope.launch {
+                                                indicatorOffsetPx.snapTo(clamped)
+                                            }
+                                            val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                            if (idx != hoverIndex) {
+                                                hoverIndex = idx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            change.consume()
+                                        }
+                                    }
+
+                                    val prevIdx = tabs.indexOf(currentTab).coerceAtLeast(0)
+                                    val targetIdx = if (hasDragged) {
+                                        isDragging = false
+                                        ((indicatorOffsetPx.value + tabWidthPx * 0.5f) / tabWidthPx)
+                                            .toInt()
+                                            .coerceIn(0, tabCount - 1)
+                                    } else {
+                                        (downX / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                    }
+                                    hoverIndex = targetIdx
+                                    physics.onRelease(wasDrag = hasDragged, jumpSteps = abs(targetIdx - prevIdx))
+                                    currentTab = tabs[targetIdx]
+                                    coroutineScope.launch {
+                                        indicatorOffsetPx.animateTo(
+                                            targetValue = targetIdx * tabWidthPx,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.72f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    }
+                                }
                             }
-                        }
-
-                        val activeVisualIndex = if (isDragging) hoverIndex else selectedTabIndex
-
+                    ) {
+                        // Composite Bar Surface + Resting Pill + Unselected & Active Tabs
+                        // (Recorded into `barCompositeLayer` ONLY while droplet is active for 0-overhead idle!)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(tabWidthPx, tabCount) {
-                                    if (tabWidthPx <= 0f) return@pointerInput
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        val downX = down.position.x
-                                        isPressed = true
-                                        var hasDragged = false
-                                        var totalDragX = 0f
-
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                                ?: break
-
-                                            if (!change.pressed) {
-                                                change.consume()
-                                                break
-                                            }
-
-                                            val dx = change.positionChange().x
-                                            totalDragX += dx
-
-                                            if (!hasDragged && abs(totalDragX) > touchSlop) {
-                                                hasDragged = true
-                                                isDragging = true
-                                                // If user began dragging outside the active pill, snap pill to finger center
-                                                val grabbedInsidePill = downX in indicatorOffsetPx.value..(indicatorOffsetPx.value + tabWidthPx)
-                                                val startX = if (grabbedInsidePill) {
-                                                    (indicatorOffsetPx.value + totalDragX).coerceIn(0f, maxOffsetPx)
-                                                } else {
-                                                    (change.position.x - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
-                                                }
-                                                coroutineScope.launch {
-                                                    indicatorOffsetPx.snapTo(startX)
-                                                }
-                                                val idx = ((startX + tabWidthPx / 2f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                                if (idx != hoverIndex) {
-                                                    hoverIndex = idx
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                                change.consume()
-                                            } else if (hasDragged && dx != 0f) {
-                                                val nextX = (indicatorOffsetPx.value + dx).coerceIn(0f, maxOffsetPx)
-                                                coroutineScope.launch {
-                                                    indicatorOffsetPx.snapTo(nextX)
-                                                }
-                                                val idx = ((nextX + tabWidthPx / 2f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                                if (idx != hoverIndex) {
-                                                    hoverIndex = idx
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                                change.consume()
-                                            }
-                                        }
-
-                                        isPressed = false
-                                        if (hasDragged) {
-                                            isDragging = false
-                                            val targetIdx = ((indicatorOffsetPx.value + tabWidthPx / 2f) / tabWidthPx)
-                                                .toInt()
-                                                .coerceIn(0, tabCount - 1)
-                                            hoverIndex = targetIdx
-                                            currentTab = tabs[targetIdx]
-                                            coroutineScope.launch {
-                                                indicatorOffsetPx.animateTo(
-                                                    targetValue = targetIdx * tabWidthPx,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.72f,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
-                                                )
-                                            }
-                                        } else {
-                                            val tappedIdx = (downX / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                            hoverIndex = tappedIdx
-                                            currentTab = tabs[tappedIdx]
-                                            coroutineScope.launch {
-                                                indicatorOffsetPx.animateTo(
-                                                    targetValue = tappedIdx * tabWidthPx,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.72f,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
-                                                )
-                                            }
+                                .drawWithContent {
+                                    if (isDropletActive) {
+                                        barCompositeLayer.record {
+                                            this@drawWithContent.drawContent()
                                         }
                                     }
+                                    this@drawWithContent.drawContent()
                                 }
                         ) {
-                            // Layer 1 (Bottom): Neutral gray Tabs captured for real-time lens refraction
-                            val inactiveColor = if (palette.isDark) Color(0xFFAEAEB2) else Color(0xFF48484A)
+                            // Outer 62dp Frosted Liquid Glass Capsule Backdrop (clips only itself, NOT the droplet!)
+                            FloatingGlassBar(
+                                backdropLayer = tabBackdropLayer,
+                                backdropRootOffset = tabBackdropRootOffset,
+                                liquidGlassEnabled = state.liquidGlassEnabled,
+                                cornerRadius = 31.dp,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxSize()
+                            ) {}
+
+                            // Resting flat soft-gray pill (matches iOS 26 idle state; fades out as crystal droplet inflates)
+                            Box(
+                                modifier = Modifier
+                                    .padding(innerPadDp)
+                                    .offset {
+                                        IntOffset((indicatorOffsetPx.value + physics.overscrollPx.value).roundToInt(), 0)
+                                    }
+                                    .width(tabWidth)
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = if (state.liquidGlassEnabled) {
+                                            (1f - physics.morph.value * 1.45f).coerceIn(0f, 1f)
+                                        } else {
+                                            1f
+                                        }
+                                    }
+                                    .clip(CircleShape)
+                                    .background(restPillColor)
+                            )
+
+                            // Unselected Neutral Tabs
+                            val inactiveColor = if (palette.isDark) Color(0xFFAEAEB2) else Color(0xFF2C2C2E)
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .drawWithContent {
-                                        tabSurfaceLayer.record {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        drawLayer(tabSurfaceLayer)
-                                    },
+                                    .padding(innerPadDp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 tabs.forEach { tab ->
@@ -670,31 +709,19 @@ fun DriftScheduleScreen(
                                 }
                             }
 
-                            // Layer 2 (Middle): iOS 26 Interactive Liquid Glass refractive lens pill
-                            LiquidGlassLensPill(
-                                backdropLayer = tabSurfaceLayer,
-                                relativeOffset = Offset(indicatorOffsetPx.value, 0f),
-                                liquidGlassEnabled = state.liquidGlassEnabled,
-                                isInteractive = isInteractive,
-                                cornerRadius = 27.dp,
-                                shape = CircleShape,
-                                scaleX = pillScaleX,
-                                scaleY = pillScaleY,
-                                modifier = Modifier
-                                    .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
-                                    .width(tabWidth)
-                                    .fillMaxSize()
-                            )
-
-                            // Layer 3 (Top): iOS Blue Tabs dynamically clipped to the moving capsule's exact real-time Path
+                            // Active iOS Blue Tabs dynamically clipped to the live lens pill
+                            // (Placed inside barCompositeLayer so the overflowing droplet refracts & magnifies them!)
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .padding(innerPadDp)
                                     .drawWithContent {
-                                        val cx = indicatorOffsetPx.value + tabWidthPx * 0.5f
+                                        val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
+                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.86f, 1.24f)
+                                        val cx = indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
                                         val cy = size.height * 0.5f
-                                        val scaledW = tabWidthPx * pillScaleX
-                                        val scaledH = size.height * pillScaleY
+                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.15f, m) * stretch
+                                        val scaledH = size.height * lerpFloat(1f, 1.38f, m) / sqrt(stretch)
                                         val radius = scaledH * 0.5f
                                         val clip = Path().apply {
                                             addRoundRect(
@@ -717,11 +744,7 @@ fun DriftScheduleScreen(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                scaleX = 1.03f
-                                                scaleY = 1.03f
-                                            },
+                                            .fillMaxSize(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
                                     ) {
@@ -746,6 +769,38 @@ fun DriftScheduleScreen(
                                     }
                                 }
                             }
+                        }
+
+                        // Overflowing iOS 26 Crystal Liquid Glass Droplet Lens (ON TOP of bar & text!)
+                        if (isDropletActive) {
+                            LiquidGlassDropletOverlay(
+                                barCompositeLayer = barCompositeLayer,
+                                liquidGlassEnabled = state.liquidGlassEnabled,
+                                morphProvider = { physics.morph.value },
+                                jellyStretchProvider = { physics.jellyStretch.value },
+                                centerXProvider = {
+                                    innerPadPx + indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
+                                },
+                                centerYProvider = { barHeightPx * 0.5f },
+                                baseWidthPx = tabWidthPx,
+                                baseHeightPx = innerHeightPx,
+                                expandScaleX = 1.15f,
+                                expandScaleY = 1.38f,
+                                cornerRadiusDp = null,
+                                pageBackdropLayer = if (LiquidGlassSupport.isAgslSupported) tabBackdropLayer else null,
+                                barRootOffsetProvider = {
+                                    Offset(
+                                        x = barRootOffset.x + physics.overscrollPx.value * 0.26f,
+                                        y = barRootOffset.y
+                                    )
+                                },
+                                pageBackdropRootOffsetProvider = { tabBackdropRootOffset },
+                                surroundingColor = palette.background,
+                                refractionHeightDp = 18.dp,
+                                refractionAmountDp = 32.dp,
+                                dispersionDp = 5.2.dp,
+                                centerMagnify = 1.075f
+                            )
                         }
                     }
                 }
@@ -1769,14 +1824,23 @@ private fun SpringSlidingWeekdayStrip(
     ) {
         val cellWidth = maxWidth / 7
         val cellWidthPx = with(density) { cellWidth.toPx() }
+        val stripHeightPx = with(density) { stripHeight.toPx() }
         val maxOffsetPx = (cellWidthPx * 6f).coerceAtLeast(0f)
 
         val indicatorOffsetPx = remember { Animatable(selectedIndex * cellWidthPx) }
-        var isPressed by remember { mutableStateOf(false) }
         var isDragging by remember { mutableStateOf(false) }
         val latestWeekDays by rememberUpdatedState(weekDays)
+        val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 7.dp)
         val dateStripLayer = rememberGraphicsLayer()
-        val isInteractive = isPressed || isDragging
+        val isDropletActive by remember(liquidGlassEnabled) {
+            derivedStateOf { liquidGlassEnabled && physics.morph.value > 0.005f }
+        }
+        val hPadDp = 3.dp
+        val vPadDp = 2.dp
+        val hPadPx = with(density) { hPadDp.toPx() }
+        val vPadPx = with(density) { vPadDp.toPx() }
+        val capsuleShape = RoundedCornerShape(15.dp)
+        val restPillColor = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.065f)
 
         LaunchedEffect(selectedIndex, cellWidthPx) {
             if (!isDragging) {
@@ -1790,16 +1854,6 @@ private fun SpringSlidingWeekdayStrip(
             }
         }
 
-        val pillScale by animateFloatAsState(
-            targetValue = when {
-                isDragging -> 1.11f
-                isPressed -> 1.06f
-                else -> 1f
-            },
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
-            label = "weekdayLensScale"
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1808,28 +1862,39 @@ private fun SpringSlidingWeekdayStrip(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downX = down.position.x
-                        isPressed = true
+                        physics.onPressDown()
                         var dragged = false
-                        var latestX = downX
+                        var unclampedX = indicatorOffsetPx.value
+                        var lastTimeMs = down.uptimeMillis
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val currX = change.position.x
+                            val dx = change.positionChange().x
+                            val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                            lastTimeMs = change.uptimeMillis
+
                             if (!dragged && kotlin.math.abs(currX - downX) > touchSlop) {
                                 dragged = true
                                 isDragging = true
+                                unclampedX = currX - cellWidthPx * 0.5f
                             }
                             if (dragged) {
                                 change.consume()
-                                latestX = currX
-                                val targetOffset = (currX - cellWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
+                                unclampedX = currX - cellWidthPx * 0.5f
+                                val excess = when {
+                                    unclampedX < 0f -> unclampedX
+                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                    else -> 0f
+                                }
+                                physics.onDragStep(dx, dtMs, excess)
+                                val targetOffset = unclampedX.coerceIn(0f, maxOffsetPx)
                                 coroutineScope.launch { indicatorOffsetPx.snapTo(targetOffset) }
                             }
                         }
 
-                        isPressed = false
                         isDragging = false
                         val targetIdx = if (dragged) {
                             ((indicatorOffsetPx.value + cellWidthPx * 0.5f) / cellWidthPx)
@@ -1838,6 +1903,7 @@ private fun SpringSlidingWeekdayStrip(
                         } else {
                             (downX / cellWidthPx).toInt().coerceIn(0, 6)
                         }
+                        physics.onRelease(wasDrag = dragged, jumpSteps = abs(targetIdx - selectedIndex))
                         onSelectDate(latestWeekDays[targetIdx])
                         coroutineScope.launch {
                             indicatorOffsetPx.animateTo(
@@ -1851,129 +1917,158 @@ private fun SpringSlidingWeekdayStrip(
                     }
                 }
         ) {
-            // Layer 1 (Bottom): Unselected dates captured for real-time lens refraction
-            Row(
+            // Composite resting pill + unselected dates + active blue clipped dates
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        dateStripLayer.record {
-                            this@drawWithContent.drawContent()
-                        }
-                        drawLayer(dateStripLayer)
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                weekDays.forEach { day ->
-                    val isToday = day == today
-                    val hasCourses = remember(day, weekDays) { hasCourseOn(day) }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = weekdayChinese(day.dayOfWeek),
-                            color = when {
-                                isToday -> palette.accent
-                                hasCourses -> palette.textSecondary
-                                else -> emptyDayNumberColor
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = day.dayOfMonth.toString(),
-                            color = when {
-                                isToday -> palette.accent
-                                hasCourses -> hasClassNumberColor
-                                else -> emptyDayNumberColor
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = when {
-                                isToday -> FontWeight.Bold
-                                hasCourses -> FontWeight.SemiBold
-                                else -> FontWeight.Normal
+                        if (isDropletActive) {
+                            dateStripLayer.record {
+                                this@drawWithContent.drawContent()
                             }
-                        )
+                        }
+                        this@drawWithContent.drawContent()
+                    }
+            ) {
+                // Resting soft-gray pill (fades out as crystal droplet inflates)
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((indicatorOffsetPx.value + physics.overscrollPx.value).roundToInt(), 0) }
+                        .width(cellWidth)
+                        .fillMaxSize()
+                        .padding(horizontal = hPadDp, vertical = vPadDp)
+                        .graphicsLayer {
+                            alpha = if (liquidGlassEnabled) {
+                                (1f - physics.morph.value * 1.45f).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                        }
+                        .clip(capsuleShape)
+                        .background(restPillColor)
+                )
+
+                // Unselected dates
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    weekDays.forEach { day ->
+                        val isToday = day == today
+                        val hasCourses = remember(day, weekDays) { hasCourseOn(day) }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = weekdayChinese(day.dayOfWeek),
+                                color = when {
+                                    isToday -> palette.accent
+                                    hasCourses -> palette.textSecondary
+                                    else -> emptyDayNumberColor
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = day.dayOfMonth.toString(),
+                                color = when {
+                                    isToday -> palette.accent
+                                    hasCourses -> hasClassNumberColor
+                                    else -> emptyDayNumberColor
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = when {
+                                    isToday -> FontWeight.Bold
+                                    hasCourses -> FontWeight.SemiBold
+                                    else -> FontWeight.Normal
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Active iOS Blue dates dynamically clipped to the moving lens Path
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val m = if (liquidGlassEnabled) physics.morph.value else 0f
+                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.86f, 1.24f)
+                            val cx = indicatorOffsetPx.value + physics.overscrollPx.value + cellWidthPx * 0.5f
+                            val cy = size.height * 0.5f
+                            val scaledW = (cellWidthPx - hPadPx * 2f) * lerpFloat(1f, 1.16f, m) * stretch
+                            val scaledH = (size.height - vPadPx * 2f) * lerpFloat(1f, 1.22f, m) / sqrt(stretch)
+                            val cornerPx = minOf(15.dp.toPx() * lerpFloat(1f, 1.18f, m), scaledH * 0.5f)
+                            val clip = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        left = cx - scaledW * 0.5f,
+                                        top = cy - scaledH * 0.5f,
+                                        right = cx + scaledW * 0.5f,
+                                        bottom = cy + scaledH * 0.5f,
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                    )
+                                )
+                            }
+                            clipPath(clip) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    weekDays.forEach { day ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = weekdayChinese(day.dayOfWeek),
+                                color = palette.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = day.dayOfMonth.toString(),
+                                color = palette.accent,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
 
-            // Layer 2 (Middle): iOS 26 Draggable Liquid Glass refractive indicator lens
-            val capsuleShape = RoundedCornerShape(15.dp)
-            val hPadPx = with(density) { 3.dp.toPx() }
-            val vPadPx = with(density) { 2.dp.toPx() }
-            LiquidGlassLensPill(
-                backdropLayer = dateStripLayer,
-                relativeOffset = Offset(indicatorOffsetPx.value + hPadPx, vPadPx),
-                liquidGlassEnabled = liquidGlassEnabled,
-                isInteractive = isInteractive,
-                cornerRadius = 15.dp,
-                shape = capsuleShape,
-                scaleX = pillScale,
-                scaleY = pillScale,
-                modifier = Modifier
-                    .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
-                    .width(cellWidth)
-                    .fillMaxSize()
-                    .padding(horizontal = 3.dp, vertical = 2.dp)
-            )
-
-            // Layer 3 (Top): Pure iOS Blue dates dynamically clipped to the moving lens Path
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val hPad = 3.dp.toPx()
-                        val vPad = 2.dp.toPx()
-                        val cx = indicatorOffsetPx.value + cellWidthPx * 0.5f
-                        val cy = size.height * 0.5f
-                        val scaledW = (cellWidthPx - hPad * 2f) * pillScale
-                        val scaledH = (size.height - vPad * 2f) * pillScale
-                        val cornerPx = 15.dp.toPx() * pillScale
-                        val clip = Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    left = cx - scaledW * 0.5f,
-                                    top = cy - scaledH * 0.5f,
-                                    right = cx + scaledW * 0.5f,
-                                    bottom = cy + scaledH * 0.5f,
-                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
-                                )
-                            )
-                        }
-                        clipPath(clip) {
-                            this@drawWithContent.drawContent()
-                        }
+            // Overflowing iOS 26 Crystal Liquid Glass Droplet Lens (ON TOP of dates!)
+            if (isDropletActive) {
+                LiquidGlassDropletOverlay(
+                    barCompositeLayer = dateStripLayer,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    morphProvider = { physics.morph.value },
+                    jellyStretchProvider = { physics.jellyStretch.value },
+                    centerXProvider = {
+                        indicatorOffsetPx.value + physics.overscrollPx.value + cellWidthPx * 0.5f
                     },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                weekDays.forEach { day ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = weekdayChinese(day.dayOfWeek),
-                            color = palette.accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = day.dayOfMonth.toString(),
-                            color = palette.accent,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                    centerYProvider = { stripHeightPx * 0.5f },
+                    baseWidthPx = (cellWidthPx - hPadPx * 2f).coerceAtLeast(4f),
+                    baseHeightPx = (stripHeightPx - vPadPx * 2f).coerceAtLeast(4f),
+                    expandScaleX = 1.16f,
+                    expandScaleY = 1.24f,
+                    cornerRadiusDp = 17.dp,
+                    surroundingColor = palette.solidCard,
+                    refractionHeightDp = 13.dp,
+                    refractionAmountDp = 24.dp,
+                    dispersionDp = 4.2.dp,
+                    centerMagnify = 1.07f
+                )
             }
         }
     }

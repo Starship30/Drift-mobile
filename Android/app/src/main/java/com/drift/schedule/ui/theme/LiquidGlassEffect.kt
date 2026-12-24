@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -78,14 +80,22 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
 object LiquidGlassSupport {
     val isAgslSupported: Boolean
@@ -164,8 +174,8 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         float fresnel = pow(u, 2.8);
         float bevelSheen = fresnel * (0.04 + 0.09 * topLeft + 0.04 * bottomRight) * (isDark > 0.5 ? 0.75 : 1.15);
 
-        // Crisp directional specular rim arc
-        float rimMask = smoothstep(rimPx * 1.45, 0.0, abs(dist + rimPx * 0.45));
+        // Crisp directional specular rim arc (strictly ascending smoothstep edges for all GPUs)
+        float rimMask = 1.0 - smoothstep(0.0, rimPx * 1.45, abs(dist + rimPx * 0.45));
         float rimArc = 0.16 + 0.72 * pow(topLeft, 1.8) + 0.38 * pow(bottomRight, 2.0);
         float specular = rimMask * rimArc * highlightStrength;
 
@@ -176,6 +186,464 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         return half4(finalRgb, alpha);
     }
 """
+
+/**
+ * iOS 26 Interactive Liquid Glass Droplet Lens AGSL RuntimeShader (API 33+):
+ * Matches native Apple iOS 26 TabBar / Segmented Control interactive droplet:
+ * - Crystal-clear zero-blur interior with subtle optical magnification (`centerMagnify`)
+ * - Strong convex circular meniscus rim refraction (`1 - sqrt(1 - u^2)`) bending underlying text & bar borders
+ * - Vivid prismatic RGB chromatic dispersion concentrated along the curved glass rim
+ * - Delicate glass thickness inner contour + outer silver edge so pure-clear glass stays crisp on #FFFFFF
+ * - Dual-sided Fresnel directional specular rim highlights + faint prismatic caustic glint
+ */
+private const val LIQUID_GLASS_DROPLET_AGSL = """
+    uniform shader content;
+    uniform float2 resolution;
+    uniform float cornerRadius;
+    uniform float isDark;
+    uniform float morph;
+    uniform float refractionHeight;
+    uniform float refractionAmount;
+    uniform float dispersionPx;
+    uniform float centerMagnify;
+    uniform float vibrancySat;
+    uniform float highlightStrength;
+    uniform float rimPx;
+
+    float sdRoundedBox(float2 p, float2 b, float r) {
+        float2 q = abs(p) - b + float2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 size = max(resolution, float2(2.0, 2.0));
+        float2 halfSize = size * 0.5;
+        float2 p = fragCoord - halfSize;
+        float r = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
+        float dist = sdRoundedBox(p, halfSize, r);
+
+        float edgeAA = 1.0 - smoothstep(-0.75, 0.75, dist);
+
+        // Analytical finite-difference outward normal
+        float eps = 1.25;
+        float dx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
+        float dy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
+        float2 grad = float2(dx, dy);
+        float gradLen = max(length(grad), 0.0001);
+        float2 normal = grad / gradLen;
+
+        // Convex circular meniscus dome profile along the outer bevel band
+        float maxBand = max(min(halfSize.x, halfSize.y) * 0.72, 6.0);
+        float h = clamp(refractionHeight, 6.0, maxBand);
+        float d = clamp(-dist / h, 0.0, 1.0);
+        float u = 1.0 - d;
+        float domeSlope = 1.0 - sqrt(max(1.0 - u * u, 0.0));
+
+        // Subtle optical zoom inside droplet + strong convex rim refraction
+        float effMag = mix(1.0, centerMagnify, morph);
+        float2 centerCoord = halfSize + p / max(effMag, 0.5);
+        float2 refractVec = normal * (domeSlope * refractionAmount * morph);
+
+        // Prismatic RGB chromatic aberration along curved glass bevel
+        float dispCurve = pow(domeSlope, 1.32) * dispersionPx * morph;
+        float2 dispVec = normal * dispCurve;
+
+        float2 maxCoord = size - float2(1.0);
+        float2 baseCoord = centerCoord - refractVec;
+        float2 cR = clamp(baseCoord - dispVec, float2(0.0), maxCoord);
+        float2 cG = clamp(baseCoord, float2(0.0), maxCoord);
+        float2 cB = clamp(baseCoord + dispVec, float2(0.0), maxCoord);
+
+        half4 sR = content.eval(cR);
+        half4 sG = content.eval(cG);
+        half4 sB = content.eval(cB);
+
+        half3 rgb = half3(sR.r, sG.g, sB.b);
+
+        // Perceptual vibrancy boost so active accent colors glow crisply inside clear glass
+        float sat = mix(1.0, vibrancySat, morph);
+        half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+        rgb = mix(half3(luma), rgb, half(sat));
+
+        // Directional lighting & glass thickness depth cues
+        float topLeft = clamp(dot(normal, normalize(float2(-0.55, -0.83))), 0.0, 1.0);
+        float bottomRight = clamp(dot(normal, normalize(float2(0.55, 0.83))), 0.0, 1.0);
+        float topEdge = clamp(-normal.y, 0.0, 1.0);
+        float bottomEdge = clamp(normal.y, 0.0, 1.0);
+
+        // Inner thickness refraction contour + crisp outer silver-glass contour (vital on #FFFFFF)
+        float innerRingMask = 1.0 - smoothstep(0.0, rimPx * 2.5, abs(dist + rimPx * 2.1));
+        float thicknessShade = innerRingMask * (isDark > 0.5 ? 0.02 : (0.042 + 0.052 * bottomEdge)) * morph;
+        float outerContour = (1.0 - smoothstep(0.0, rimPx * 1.15, abs(dist + rimPx * 0.45)))
+            * (isDark > 0.5 ? 0.0 : (0.068 + 0.048 * bottomEdge)) * morph;
+
+        // Fresnel bevel sheen + razor-sharp directional specular highlight arc
+        float fresnel = pow(u, 3.2);
+        float bevelSheen = fresnel * (0.035 + 0.13 * topLeft + 0.075 * bottomRight) * (isDark > 0.5 ? 0.88 : 1.0) * morph;
+        float rimMask = 1.0 - smoothstep(0.0, rimPx * 1.35, abs(dist + rimPx * 0.65));
+        float rimArc = 0.18 + 0.78 * pow(topLeft, 1.6) + 0.42 * pow(bottomRight, 1.8) + 0.16 * topEdge;
+        float specular = rimMask * rimArc * highlightStrength * morph;
+
+        // Subtle chromatic caustic glint on grazing rim
+        float causticMask = rimMask * pow(u, 2.0) * morph * 0.048;
+        half3 causticTint = half3(
+            half(causticMask * bottomRight),
+            half(causticMask * 0.25),
+            half(causticMask * topLeft)
+        );
+
+        float lift = (isDark > 0.5 ? 0.036 : 0.012) * morph;
+        half3 finalRgb = clamp(
+            rgb + half3(lift + bevelSheen + specular) + causticTint - half3(thicknessShade + outerContour),
+            half3(0.0),
+            half3(1.0)
+        );
+
+        return half4(finalRgb, half(edgeAA));
+    }
+"""
+
+internal fun lerpFloat(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/**
+ * Shared physics controller for iOS 26 Liquid Glass Droplet selectors:
+ * - `morph`: 0f (flat resting gray pill) -> 1f (inflated overflowing crystal droplet)
+ * - `jellyStretch`: velocity-driven horizontal squash & stretch with bouncy liquid wobble on pause/stop
+ * - `overscrollPx`: soft tanh rubber-band pull when dragging past left/right bounds
+ */
+class LiquidGlassDropletPhysics(
+    private val scope: CoroutineScope,
+    val maxOverscrollPx: Float
+) {
+    val morph = Animatable(0f)
+    val jellyStretch = Animatable(0f)
+    val overscrollPx = Animatable(0f)
+
+    private var morphJob: Job? = null
+    private var stretchJob: Job? = null
+    private var stretchDecayJob: Job? = null
+    private var overscrollJob: Job? = null
+    private var smoothedVx: Float = 0f
+
+    fun onPressDown() {
+        morphJob?.cancel()
+        stretchDecayJob?.cancel()
+        smoothedVx = 0f
+        morphJob = scope.launch {
+            morph.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f)
+            )
+        }
+    }
+
+    fun onDragStep(dx: Float, dtMs: Long, rawExcessPx: Float) {
+        val safeDtSec = (dtMs.coerceIn(1L, 64L)) / 1000f
+        val instantVx = dx / safeDtSec
+        smoothedVx = smoothedVx * 0.58f + instantVx * 0.42f
+
+        val speedStretch = (abs(smoothedVx) / 1450f).coerceIn(0f, 0.17f)
+
+        // Rubber-band overscroll resistance at left/right edges
+        val dampedOverscroll = if (abs(rawExcessPx) > 0.5f && maxOverscrollPx > 0f) {
+            sign(rawExcessPx) * maxOverscrollPx * tanh(abs(rawExcessPx) / (maxOverscrollPx * 3.4f))
+        } else {
+            0f
+        }
+        val edgeStretch = if (maxOverscrollPx > 0f) {
+            (abs(dampedOverscroll) / maxOverscrollPx) * 0.09f
+        } else {
+            0f
+        }
+        val targetStretch = (speedStretch + edgeStretch).coerceIn(0f, 0.21f)
+
+        stretchJob?.cancel()
+        stretchJob = scope.launch {
+            jellyStretch.snapTo(lerpFloat(jellyStretch.value, targetStretch, 0.48f))
+        }
+
+        overscrollJob?.cancel()
+        overscrollJob = scope.launch {
+            overscrollPx.snapTo(dampedOverscroll)
+        }
+
+        // If user pauses finger mid-drag without lifting, rebound stretch into a plump liquid droplet
+        stretchDecayJob?.cancel()
+        stretchDecayJob = scope.launch {
+            delay(46L)
+            smoothedVx = 0f
+            val holdEdgeStretch = if (maxOverscrollPx > 0f) {
+                (abs(overscrollPx.value) / maxOverscrollPx) * 0.06f
+            } else {
+                0f
+            }
+            jellyStretch.animateTo(
+                targetValue = holdEdgeStretch,
+                animationSpec = spring(dampingRatio = 0.42f, stiffness = 360f)
+            )
+        }
+    }
+
+    fun onRelease(wasDrag: Boolean, jumpSteps: Int) {
+        stretchDecayJob?.cancel()
+        stretchJob?.cancel()
+        overscrollJob?.cancel()
+        smoothedVx = 0f
+
+        overscrollJob = scope.launch {
+            overscrollPx.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 380f)
+            )
+        }
+
+        if (!wasDrag && jumpSteps > 0) {
+            // Tap jump across tabs: brief fluid droplet flight + stretch impulse + bouncy settle
+            val impulse = (0.09f + (jumpSteps - 1) * 0.035f).coerceAtMost(0.18f)
+            morphJob?.cancel()
+            morphJob = scope.launch {
+                morph.animateTo(
+                    targetValue = 0.94f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 760f)
+                )
+                delay(105L)
+                morph.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f)
+                )
+            }
+            stretchJob = scope.launch {
+                jellyStretch.animateTo(
+                    targetValue = impulse,
+                    animationSpec = tween(durationMillis = 85)
+                )
+                jellyStretch.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 340f)
+                )
+            }
+        } else {
+            // Drag release or same-tab tap: bouncy droplet settle back into flat resting pill
+            morphJob?.cancel()
+            morphJob = scope.launch {
+                morph.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f)
+                )
+            }
+            stretchJob = scope.launch {
+                jellyStretch.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 360f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberLiquidGlassDropletPhysics(maxOverscrollDp: Dp = 10.dp): LiquidGlassDropletPhysics {
+    val scope = rememberCoroutineScope()
+    val maxOverscrollPx = with(LocalDensity.current) { maxOverscrollDp.toPx() }
+    return remember(scope, maxOverscrollPx) {
+        LiquidGlassDropletPhysics(scope = scope, maxOverscrollPx = maxOverscrollPx)
+    }
+}
+
+/**
+ * Overflowing iOS 26 Interactive Liquid Glass Droplet Overlay (zero-recomposition 120fps layout/draw):
+ * - Drawn ON TOP of the tab/segment bar (`layout(0, 0)` so it never shifts parent bounds)
+ * - API 33+: samples optional `pageBackdropLayer` (for overflow outside bar bounds) + `barCompositeLayer`
+ *   through `LIQUID_GLASS_DROPLET_AGSL` for real optical magnification, curved bevel refraction & RGB dispersion
+ * - API 26–32: crystal-clear overflowing specular glass dome + inner contour + subtle prismatic bevel glint
+ */
+@Composable
+fun LiquidGlassDropletOverlay(
+    barCompositeLayer: GraphicsLayer,
+    liquidGlassEnabled: Boolean,
+    morphProvider: () -> Float,
+    jellyStretchProvider: () -> Float,
+    centerXProvider: () -> Float,
+    centerYProvider: () -> Float,
+    baseWidthPx: Float,
+    baseHeightPx: Float,
+    expandScaleX: Float = 1.13f,
+    expandScaleY: Float = 1.36f,
+    cornerRadiusDp: Dp? = null, // null = full capsule (CircleShape)
+    pageBackdropLayer: GraphicsLayer? = null,
+    barRootOffsetProvider: () -> Offset = { Offset.Zero },
+    pageBackdropRootOffsetProvider: () -> Offset = { Offset.Zero },
+    surroundingColor: Color = Color.Transparent,
+    refractionHeightDp: Dp = 17.dp,
+    refractionAmountDp: Dp = 30.dp,
+    dispersionDp: Dp = 5.0.dp,
+    centerMagnify: Float = 1.07f
+) {
+    if (!liquidGlassEnabled || baseWidthPx <= 2f || baseHeightPx <= 2f) return
+    val palette = LocalGlassPalette.current
+    val density = LocalDensity.current
+    val isDark = palette.isDark
+    val useAgsl = LiquidGlassSupport.isAgslSupported
+
+    val refractHeightPx = with(density) { refractionHeightDp.toPx() }
+    val refractAmountPx = with(density) { refractionAmountDp.toPx() }
+    val dispersionPx = with(density) { dispersionDp.toPx() }
+    val rimPx = with(density) { 1.25.dp.toPx() }
+    val fixedCornerPx = cornerRadiusDp?.let { with(density) { it.toPx() } }
+    val dropletShape: Shape = cornerRadiusDp?.let { RoundedCornerShape(it) } ?: CircleShape
+
+    val agslShader = remember(useAgsl) {
+        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            RuntimeShader(LIQUID_GLASS_DROPLET_AGSL)
+        } else {
+            null
+        }
+    }
+
+    // Track computed pixel geometry per frame inside layout/draw without triggering recomposition
+    val liveGeom = remember { FloatArray(4) } // [left, top, width, height]
+
+    Box(
+        modifier = Modifier
+            .layout { measurable, _ ->
+                val m = morphProvider().coerceIn(0f, 1f)
+                val stretch = jellyStretchProvider()
+                val sx = lerpFloat(1f, expandScaleX, m) * (1f + stretch).coerceIn(0.86f, 1.25f)
+                val sy = lerpFloat(1f, expandScaleY, m) / sqrt((1f + stretch).coerceIn(0.86f, 1.25f))
+                val wPx = (baseWidthPx * sx).coerceAtLeast(4f)
+                val hPx = (baseHeightPx * sy).coerceAtLeast(4f)
+                val leftPx = centerXProvider() - wPx * 0.5f
+                val topPx = centerYProvider() - hPx * 0.5f
+
+                liveGeom[0] = leftPx
+                liveGeom[1] = topPx
+                liveGeom[2] = wPx
+                liveGeom[3] = hPx
+
+                val placeable = measurable.measure(
+                    Constraints.fixed(wPx.roundToInt().coerceAtLeast(2), hPx.roundToInt().coerceAtLeast(2))
+                )
+                layout(0, 0) {
+                    placeable.place(leftPx.roundToInt(), topPx.roundToInt())
+                }
+            }
+            .graphicsLayer {
+                val m = morphProvider().coerceIn(0f, 1f)
+                alpha = (m * 1.5f).coerceIn(0f, 1f)
+                shadowElevation = with(density) { (11.dp * m).toPx() }
+                shape = dropletShape
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.13f)
+                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.17f)
+            }
+            .graphicsLayer {
+                val m = morphProvider().coerceIn(0f, 1f)
+                val w = size.width
+                val h = size.height
+                shape = dropletShape
+                clip = true
+                if (useAgsl && agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && w > 2f && h > 2f && m > 0.005f) {
+                    val cRadius = fixedCornerPx?.coerceAtMost(minOf(w, h) * 0.5f) ?: (minOf(w, h) * 0.5f)
+                    agslShader.setFloatUniform("resolution", w, h)
+                    agslShader.setFloatUniform("cornerRadius", cRadius)
+                    agslShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
+                    agslShader.setFloatUniform("morph", m)
+                    agslShader.setFloatUniform("refractionHeight", refractHeightPx)
+                    agslShader.setFloatUniform("refractionAmount", refractAmountPx)
+                    agslShader.setFloatUniform("dispersionPx", dispersionPx)
+                    agslShader.setFloatUniform("centerMagnify", centerMagnify)
+                    agslShader.setFloatUniform("vibrancySat", if (isDark) 1.38f else 1.28f)
+                    agslShader.setFloatUniform("highlightStrength", if (isDark) 0.56f else 0.72f)
+                    agslShader.setFloatUniform("rimPx", rimPx)
+                    renderEffect = RenderEffect
+                        .createRuntimeShaderEffect(agslShader, "content")
+                        .asComposeRenderEffect()
+                } else {
+                    renderEffect = null
+                }
+            }
+            .drawBehind {
+                val m = morphProvider().coerceIn(0f, 1f)
+                if (m <= 0.005f) return@drawBehind
+                val lensLeft = liveGeom[0]
+                val lensTop = liveGeom[1]
+
+                if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // 1. Fill surrounding bleed area outside bar bounds with live page backdrop or surface color
+                    if (pageBackdropLayer != null) {
+                        val barRoot = barRootOffsetProvider()
+                        val pageRoot = pageBackdropRootOffsetProvider()
+                        val pageDeltaX = (barRoot.x + lensLeft) - pageRoot.x
+                        val pageDeltaY = (barRoot.y + lensTop) - pageRoot.y
+                        translate(left = -pageDeltaX, top = -pageDeltaY) {
+                            drawLayer(pageBackdropLayer)
+                        }
+                    } else if (surroundingColor != Color.Transparent) {
+                        drawRect(surroundingColor)
+                    }
+                    // 2. Draw composited bar (surface + border + unselected & active-clipped icons/labels)
+                    translate(left = -lensLeft, top = -lensTop) {
+                        drawLayer(barCompositeLayer)
+                    }
+                } else {
+                    // Graceful Android 8–12 (API 26–32) crystal glass droplet fallback:
+                    // Ultra-clear translucent dome + inner thickness contour + directional specular rim
+                    val cRadius = fixedCornerPx?.coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                        ?: (minOf(size.width, size.height) * 0.5f)
+                    val cr = CornerRadius(cRadius, cRadius)
+
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.22f * m),
+                                    Color.White.copy(alpha = 0.05f * m),
+                                    Color.White.copy(alpha = 0.14f * m)
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.34f * m),
+                                    Color.White.copy(alpha = 0.06f * m),
+                                    Color.White.copy(alpha = 0.24f * m)
+                                )
+                            }
+                        ),
+                        cornerRadius = cr
+                    )
+                    // Subtle inner contour shadow so clear bubble stays legible on pure white
+                    if (!isDark) {
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.08f * m),
+                            cornerRadius = cr,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                    }
+                    // Crisp directional specular rim + subtle prismatic sheen
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.72f * m),
+                                    Color(0xFF7DD3FC).copy(alpha = 0.28f * m),
+                                    Color.White.copy(alpha = 0.14f * m),
+                                    Color.White.copy(alpha = 0.44f * m)
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.96f * m),
+                                    Color(0xFF38BDF8).copy(alpha = 0.18f * m),
+                                    Color.Black.copy(alpha = 0.10f * m),
+                                    Color.White.copy(alpha = 0.80f * m)
+                                )
+                            }
+                        ),
+                        cornerRadius = cr,
+                        style = Stroke(width = 1.15.dp.toPx())
+                    )
+                }
+            }
+    )
+}
 
 /**
  * Crystal-clear iOS 26 card surface (used for course cards & preview cards):
@@ -612,8 +1080,9 @@ fun LiquidGlassLensPill(
 
 /**
  * Reusable iOS 26 Liquid Glass Segmented Control (分段选框):
- * - Supports both tap selection and smooth finger drag scrubbing with haptic ticks
- * - Real-time refractive LiquidGlassLensPill indicator + clipped luminous accent text overlay
+ * - At rest: crisp inset indicator capsule matching iOS 26
+ * - On press / drag / tap-flight: morphs into an overflowing crystal-clear Liquid Glass droplet
+ *   with velocity squash & stretch, optical magnification, curved rim refraction & RGB dispersion
  */
 @Composable
 fun LiquidGlassSegmentedControl(
@@ -624,7 +1093,8 @@ fun LiquidGlassSegmentedControl(
     height: Dp = 38.dp,
     cornerRadius: Dp = 99.dp,
     fontSize: Dp = 13.dp,
-    useAccentForSelected: Boolean = false
+    useAccentForSelected: Boolean = false,
+    surroundingColor: Color? = null
 ) {
     if (options.isEmpty()) return
     val palette = LocalGlassPalette.current
@@ -639,48 +1109,33 @@ fun LiquidGlassSegmentedControl(
     val trackShape = RoundedCornerShape(cornerRadius)
     val pillCorner = (cornerRadius.value - 3f).coerceAtLeast(8f).dp
     val pillShape = RoundedCornerShape(pillCorner)
+    val effectiveSurrounding = surroundingColor ?: palette.background
 
     val trackBg = if (palette.isDark) Color(0x26FFFFFF) else Color(0x12000000)
     val trackRim = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.55f)
+    val restPillColor = if (palette.isDark) Color.White.copy(alpha = 0.18f) else Color.White
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(trackShape)
-            .background(trackBg)
-            .then(if (liquidGlass) Modifier.border(BorderStroke(0.5.dp, trackRim), trackShape) else Modifier)
-            .padding(3.dp)
     ) {
-        val segWidth = maxWidth / count
+        val outerPadDp = 3.dp
+        val outerPadPx = with(density) { outerPadDp.toPx() }
+        val totalHeightPx = with(density) { height.toPx() }
+        val innerHeightPx = (totalHeightPx - outerPadPx * 2f).coerceAtLeast(1f)
+        val segWidth = (maxWidth - outerPadDp * 2) / count
         val segWidthPx = with(density) { segWidth.toPx() }
         val maxOffsetPx = (segWidthPx * (count - 1)).coerceAtLeast(0f)
 
         val indicatorOffsetPx = remember { Animatable(safeSelected * segWidthPx) }
-        var isPressed by remember { mutableStateOf(false) }
         var isDragging by remember { mutableStateOf(false) }
         var hoverIndex by remember { mutableIntStateOf(safeSelected) }
-        val trackContentLayer = rememberGraphicsLayer()
-
-        val isInteractive = isPressed || isDragging
-        val pillScaleX by animateFloatAsState(
-            targetValue = when {
-                isDragging -> 1.07f
-                isPressed -> 1.04f
-                else -> 1f
-            },
-            animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium),
-            label = "segPillScaleX"
-        )
-        val pillScaleY by animateFloatAsState(
-            targetValue = when {
-                isDragging -> 1.09f
-                isPressed -> 1.05f
-                else -> 1f
-            },
-            animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium),
-            label = "segPillScaleY"
-        )
+        val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 7.dp)
+        val segCompositeLayer = rememberGraphicsLayer()
+        val isDropletActive by remember {
+            derivedStateOf { liquidGlass && physics.morph.value > 0.005f }
+        }
 
         LaunchedEffect(safeSelected, segWidthPx) {
             if (!isDragging && segWidthPx > 0f) {
@@ -701,14 +1156,20 @@ fun LiquidGlassSegmentedControl(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val shift = physics.overscrollPx.value * 0.22f
+                    translationX = shift
+                }
                 .pointerInput(segWidthPx, count) {
                     if (segWidthPx <= 0f) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val downX = down.position.x
-                        isPressed = true
+                        val downX = (down.position.x - outerPadPx).coerceIn(0f, maxOffsetPx + segWidthPx)
+                        physics.onPressDown()
                         var hasDragged = false
                         var totalDragX = 0f
+                        var unclampedX = indicatorOffsetPx.value
+                        var lastTimeMs = down.uptimeMillis
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -718,27 +1179,44 @@ fun LiquidGlassSegmentedControl(
                                 break
                             }
                             val dx = change.positionChange().x
+                            val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                            lastTimeMs = change.uptimeMillis
                             totalDragX += dx
+
                             if (!hasDragged && abs(totalDragX) > touchSlop) {
                                 hasDragged = true
                                 isDragging = true
                                 val grabbedInside = downX in indicatorOffsetPx.value..(indicatorOffsetPx.value + segWidthPx)
-                                val startX = if (grabbedInside) {
-                                    (indicatorOffsetPx.value + totalDragX).coerceIn(0f, maxOffsetPx)
+                                unclampedX = if (grabbedInside) {
+                                    indicatorOffsetPx.value + totalDragX
                                 } else {
-                                    (change.position.x - segWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
+                                    (change.position.x - outerPadPx) - segWidthPx * 0.5f
                                 }
-                                scope.launch { indicatorOffsetPx.snapTo(startX) }
-                                val idx = ((startX + segWidthPx * 0.5f) / segWidthPx).toInt().coerceIn(0, count - 1)
+                                val excess = when {
+                                    unclampedX < 0f -> unclampedX
+                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                    else -> 0f
+                                }
+                                physics.onDragStep(totalDragX, dtMs, excess)
+                                val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                scope.launch { indicatorOffsetPx.snapTo(clamped) }
+                                val idx = ((clamped + segWidthPx * 0.5f) / segWidthPx).toInt().coerceIn(0, count - 1)
                                 if (idx != hoverIndex) {
                                     hoverIndex = idx
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                                 change.consume()
                             } else if (hasDragged && dx != 0f) {
-                                val nextX = (indicatorOffsetPx.value + dx).coerceIn(0f, maxOffsetPx)
-                                scope.launch { indicatorOffsetPx.snapTo(nextX) }
-                                val idx = ((nextX + segWidthPx * 0.5f) / segWidthPx).toInt().coerceIn(0, count - 1)
+                                unclampedX += dx
+                                val excess = when {
+                                    unclampedX < 0f -> unclampedX
+                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                    else -> 0f
+                                }
+                                physics.onDragStep(dx, dtMs, excess)
+                                val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                scope.launch { indicatorOffsetPx.snapTo(clamped) }
+                                val idx = ((clamped + segWidthPx * 0.5f) / segWidthPx).toInt().coerceIn(0, count - 1)
                                 if (idx != hoverIndex) {
                                     hoverIndex = idx
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -747,7 +1225,7 @@ fun LiquidGlassSegmentedControl(
                             }
                         }
 
-                        isPressed = false
+                        val prevIdx = safeSelected
                         val targetIdx = if (hasDragged) {
                             isDragging = false
                             ((indicatorOffsetPx.value + segWidthPx * 0.5f) / segWidthPx)
@@ -757,12 +1235,13 @@ fun LiquidGlassSegmentedControl(
                             (downX / segWidthPx).toInt().coerceIn(0, count - 1)
                         }
                         hoverIndex = targetIdx
+                        physics.onRelease(wasDrag = hasDragged, jumpSteps = abs(targetIdx - prevIdx))
                         onSelect(targetIdx)
                         scope.launch {
                             indicatorOffsetPx.animateTo(
                                 targetValue = targetIdx * segWidthPx,
                                 animationSpec = spring(
-                                    dampingRatio = 0.74f,
+                                    dampingRatio = 0.72f,
                                     stiffness = Spring.StiffnessMediumLow
                                 )
                             )
@@ -770,97 +1249,146 @@ fun LiquidGlassSegmentedControl(
                     }
                 }
         ) {
-            // Layer 1 (Bottom): Unselected labels captured into GraphicsLayer for real-time lens refraction
-            Row(
+            // Composited track + resting pill + unselected & active-clipped labels
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        trackContentLayer.record {
-                            this@drawWithContent.drawContent()
+                        if (isDropletActive) {
+                            segCompositeLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
                         }
-                        drawLayer(trackContentLayer)
-                    },
-                verticalAlignment = Alignment.CenterVertically
+                        this@drawWithContent.drawContent()
+                    }
             ) {
-                options.forEach { label ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = textSp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                // Track surface (clipped only to itself, never clipping the droplet overlay!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(trackShape)
+                        .background(trackBg)
+                        .then(if (liquidGlass) Modifier.border(BorderStroke(0.5.dp, trackRim), trackShape) else Modifier)
+                )
+
+                // Resting indicator pill (fades out seamlessly as transparent crystal droplet emerges)
+                Box(
+                    modifier = Modifier
+                        .padding(outerPadDp)
+                        .offset {
+                            IntOffset((indicatorOffsetPx.value + physics.overscrollPx.value).roundToInt(), 0)
+                        }
+                        .width(segWidth)
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = if (liquidGlass) (1f - physics.morph.value * 1.35f).coerceIn(0f, 1f) else 1f
+                        }
+                        .shadow(
+                            elevation = if (palette.isDark) 2.dp else 1.5.dp,
+                            shape = pillShape,
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.10f)
                         )
+                        .clip(pillShape)
+                        .background(restPillColor)
+                )
+
+                // Unselected labels
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(outerPadDp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    options.forEach { label ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = textSp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Active labels dynamically clipped to the live lens pill (inside composite so lens refracts them!)
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(outerPadDp)
+                        .drawWithContent {
+                            val m = if (liquidGlass) physics.morph.value else 0f
+                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.86f, 1.24f)
+                            val cx = indicatorOffsetPx.value + physics.overscrollPx.value + segWidthPx * 0.5f
+                            val cy = size.height * 0.5f
+                            val scaledW = segWidthPx * lerpFloat(1f, 1.09f, m) * stretch
+                            val scaledH = size.height * lerpFloat(1f, 1.24f, m) / sqrt(stretch)
+                            val cornerPx = minOf(pillCorner.toPx(), scaledH * 0.5f)
+                            val clip = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        left = cx - scaledW * 0.5f,
+                                        top = cy - scaledH * 0.5f,
+                                        right = cx + scaledW * 0.5f,
+                                        bottom = cy + scaledH * 0.5f,
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                    )
+                                )
+                            }
+                            clipPath(clip) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    options.forEach { label ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = textSp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = selectedTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
 
-            // Layer 2 (Middle): Interactive iOS 26 Liquid Glass refractive lens pill
-            LiquidGlassLensPill(
-                backdropLayer = trackContentLayer,
-                relativeOffset = Offset(indicatorOffsetPx.value, 0f),
-                liquidGlassEnabled = liquidGlass,
-                isInteractive = isInteractive,
-                cornerRadius = pillCorner,
-                shape = pillShape,
-                scaleX = pillScaleX,
-                scaleY = pillScaleY,
-                modifier = Modifier
-                    .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
-                    .width(segWidth)
-                    .fillMaxSize()
-            )
-
-            // Layer 3 (Top): Selected crisp labels dynamically clipped to the sliding glass pill
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val cx = indicatorOffsetPx.value + segWidthPx * 0.5f
-                        val cy = size.height * 0.5f
-                        val scaledW = segWidthPx * pillScaleX
-                        val scaledH = size.height * pillScaleY
-                        val cornerPx = minOf(pillCorner.toPx(), scaledH * 0.5f)
-                        val clip = Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    left = cx - scaledW * 0.5f,
-                                    top = cy - scaledH * 0.5f,
-                                    right = cx + scaledW * 0.5f,
-                                    bottom = cy + scaledH * 0.5f,
-                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
-                                )
-                            )
-                        }
-                        clipPath(clip) {
-                            this@drawWithContent.drawContent()
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                options.forEach { label ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = textSp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = selectedTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            // Overflowing iOS 26 Crystal Liquid Glass Droplet Overlay (ON TOP of text!)
+            if (isDropletActive) {
+                LiquidGlassDropletOverlay(
+                    barCompositeLayer = segCompositeLayer,
+                    liquidGlassEnabled = liquidGlass,
+                    morphProvider = { physics.morph.value },
+                    jellyStretchProvider = { physics.jellyStretch.value },
+                    centerXProvider = { outerPadPx + indicatorOffsetPx.value + physics.overscrollPx.value + segWidthPx * 0.5f },
+                    centerYProvider = { totalHeightPx * 0.5f },
+                    baseWidthPx = segWidthPx,
+                    baseHeightPx = innerHeightPx,
+                    expandScaleX = 1.09f,
+                    expandScaleY = 1.28f,
+                    cornerRadiusDp = if (cornerRadius >= 50.dp) null else pillCorner,
+                    surroundingColor = effectiveSurrounding,
+                    refractionHeightDp = 12.dp,
+                    refractionAmountDp = 22.dp,
+                    dispersionDp = 3.8.dp,
+                    centerMagnify = 1.055f
+                )
             }
         }
     }
