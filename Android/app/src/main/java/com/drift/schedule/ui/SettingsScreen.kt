@@ -101,9 +101,9 @@ import com.drift.schedule.data.ScheduleRepository
 import com.drift.schedule.data.SyncDiagnosticLog
 import com.drift.schedule.ui.theme.CourseColorTheme
 import com.drift.schedule.ui.theme.IosIcons
+import com.drift.schedule.ui.theme.IosOptionTabRow
 import com.drift.schedule.ui.theme.IosPillTextField
 import com.drift.schedule.ui.theme.IosSwitch
-import com.drift.schedule.ui.theme.LiquidGlassSegmentedControl
 import com.drift.schedule.ui.theme.LiquidGlassSupport
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import java.io.File
@@ -2083,14 +2083,13 @@ private fun AppearanceSettingsContent(
     IosSettingsSection(title = "外观与主题") {
         val modes = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "纯黑夜间")
         val selectedModeIdx = modes.indexOfFirst { it.first == state.themeMode }.coerceAtLeast(0)
-        LiquidGlassSegmentedControl(
+        IosOptionTabRow(
             options = modes.map { it.second },
             selectedIndex = selectedModeIdx,
             onSelect = { idx -> viewModel.setThemeMode(modes[idx].first) },
             height = 38.dp,
-            cornerRadius = 12.dp,
-            fontSize = 13.dp,
-            surroundingColor = palette.solidCard
+            cornerRadius = 99.dp,
+            fontSize = 13.dp
         )
     }
 
@@ -2126,14 +2125,22 @@ private fun AppearanceSettingsContent(
         Spacer(modifier = Modifier.height(8.dp))
         val colorThemes = CourseColorTheme.entries
         val selectedThemeIdx = colorThemes.indexOf(state.courseColorTheme).coerceAtLeast(0)
-        LiquidGlassSegmentedControl(
+        val themeSwatchDots = colorThemes.map { theme ->
+            when (theme) {
+                CourseColorTheme.CLASSIC -> Color(0xFF007AFF)
+                CourseColorTheme.APPLE -> Color(0xFFFF9500)
+                CourseColorTheme.MORANDI -> Color(0xFF6E8898)
+                CourseColorTheme.MONOCHROME -> Color(0xFF636366)
+            }
+        }
+        IosOptionTabRow(
             options = colorThemes.map { it.label },
             selectedIndex = selectedThemeIdx,
             onSelect = { idx -> viewModel.setCourseColorTheme(colorThemes[idx]) },
+            optionDots = themeSwatchDots,
             height = 36.dp,
-            cornerRadius = 12.dp,
-            fontSize = 12.dp,
-            surroundingColor = palette.solidCard
+            cornerRadius = 99.dp,
+            fontSize = 12.dp
         )
     }
 
@@ -2182,15 +2189,14 @@ private fun AppearanceSettingsContent(
     }
 
     IosSettingsSection(title = "桌面小组件透明度与壁纸") {
-        // Real-time 2x2 / 4x2 / 4x4 preview size switcher (iOS 26 Liquid Glass Segmented Control)
-        LiquidGlassSegmentedControl(
+        // Real-time 2x2 / 4x2 / 4x4 preview size option tabs
+        IosOptionTabRow(
             options = listOf("2×2 极简", "4×2 标准", "4×4 全览"),
             selectedIndex = previewWidgetSize,
             onSelect = { previewWidgetSize = it },
             height = 36.dp,
-            cornerRadius = 12.dp,
-            fontSize = 12.dp,
-            surroundingColor = palette.solidCard
+            cornerRadius = 99.dp,
+            fontSize = 12.dp
         )
         Spacer(modifier = Modifier.height(10.dp))
         val previewHeight = when (previewWidgetSize) {

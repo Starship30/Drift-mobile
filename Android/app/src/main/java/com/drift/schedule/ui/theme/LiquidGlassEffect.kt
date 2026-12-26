@@ -20,10 +20,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1522,6 +1524,120 @@ private fun RealLensBlurBackdrop(
                 }
             }
     )
+}
+
+/**
+ * Clean native iOS Option Tabs (选项卡):
+ * - Replaces awkward square/rectangular liquid glass sliders in Settings & compact option rows
+ * - Equal-width crisp pill/rounded chips with optional swatch dots, smooth color animation & haptic tick
+ */
+@Composable
+fun IosOptionTabRow(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    optionDots: List<Color?>? = null,
+    height: Dp = 36.dp,
+    cornerRadius: Dp = 99.dp,
+    fontSize: Dp = 13.dp
+) {
+    if (options.isEmpty()) return
+    val palette = LocalGlassPalette.current
+    val haptic = LocalHapticFeedback.current
+    val safeSelected = selectedIndex.coerceIn(0, options.lastIndex)
+    val chipShape = if (cornerRadius >= 50.dp) CircleShape else RoundedCornerShape(cornerRadius)
+    val textSp = fontSize.value.sp
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == safeSelected
+            val interactionSource = remember { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (isPressed) 0.96f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                label = "iosOptTabScale_$idx"
+            )
+            val bgColor by animateColorAsState(
+                targetValue = when {
+                    selected -> palette.accent.copy(alpha = if (palette.isDark) 0.24f else 0.12f)
+                    palette.isDark -> Color(0xFF2C2C2E)
+                    else -> Color(0xFFF2F2F7)
+                },
+                animationSpec = tween(160),
+                label = "iosOptTabBg_$idx"
+            )
+            val borderColor by animateColorAsState(
+                targetValue = when {
+                    selected -> palette.accent.copy(alpha = if (palette.isDark) 0.78f else 0.58f)
+                    else -> palette.solidCardBorder
+                },
+                animationSpec = tween(160),
+                label = "iosOptTabBorder_$idx"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) palette.accent else palette.textSecondary,
+                animationSpec = tween(160),
+                label = "iosOptTabText_$idx"
+            )
+            val dotColor = optionDots?.getOrNull(idx)
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(height)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(chipShape)
+                    .background(bgColor)
+                    .border(
+                        BorderStroke(if (selected) 1.1.dp else 0.6.dp, borderColor),
+                        chipShape
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null
+                    ) {
+                        if (!selected) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(idx)
+                        }
+                    }
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (dotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = label,
+                        fontSize = textSp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

@@ -1828,31 +1828,35 @@ private fun SpringSlidingWeekdayStrip(
     ) {
         val cellWidth = maxWidth / 7
         val cellWidthPx = with(density) { cellWidth.toPx() }
-        val stripHeightPx = with(density) { stripHeight.toPx() }
         val maxOffsetPx = (cellWidthPx * 6f).coerceAtLeast(0f)
 
         val indicatorOffsetPx = remember { Animatable(selectedIndex * cellWidthPx) }
+        var isPressed by remember { mutableStateOf(false) }
         var isDragging by remember { mutableStateOf(false) }
+        var hoverIndex by remember { mutableIntStateOf(selectedIndex) }
         val latestWeekDays by rememberUpdatedState(weekDays)
-        val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 4.dp)
-        val dateStripLayer = rememberGraphicsLayer()
-        val isDropletActive by remember(liquidGlassEnabled) {
-            derivedStateOf { liquidGlassEnabled && physics.morph.value > 0.005f }
-        }
+        val haptic = LocalHapticFeedback.current
         val hPadDp = 3.dp
         val vPadDp = 2.dp
         val hPadPx = with(density) { hPadDp.toPx() }
         val vPadPx = with(density) { vPadDp.toPx() }
-        val capsuleShape = RoundedCornerShape(15.dp)
-        val restPillColor = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.065f)
+        val pillShape = RoundedCornerShape(14.dp)
+        val pillScale by animateFloatAsState(
+            targetValue = if (isPressed || isDragging) 1.03f else 1f,
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 500f),
+            label = "weekdayTabScale"
+        )
+        val activePillBg = palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.12f)
+        val activePillBorder = palette.accent.copy(alpha = if (palette.isDark) 0.55f else 0.34f)
 
         LaunchedEffect(selectedIndex, cellWidthPx) {
             if (!isDragging) {
+                hoverIndex = selectedIndex
                 indicatorOffsetPx.animateTo(
                     targetValue = selectedIndex * cellWidthPx,
                     animationSpec = spring(
-                        dampingRatio = 0.72f,
-                        stiffness = Spring.StiffnessMediumLow
+                        dampingRatio = 0.80f,
+                        stiffness = 440f
                     )
                 )
             }
@@ -1866,39 +1870,33 @@ private fun SpringSlidingWeekdayStrip(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downX = down.position.x
-                        physics.onPressDown()
+                        isPressed = true
                         var dragged = false
-                        var unclampedX = indicatorOffsetPx.value
-                        var lastTimeMs = down.uptimeMillis
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val currX = change.position.x
-                            val dx = change.positionChange().x
-                            val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                            lastTimeMs = change.uptimeMillis
-
                             if (!dragged && kotlin.math.abs(currX - downX) > touchSlop) {
                                 dragged = true
                                 isDragging = true
-                                unclampedX = currX - cellWidthPx * 0.5f
                             }
                             if (dragged) {
                                 change.consume()
-                                unclampedX = currX - cellWidthPx * 0.5f
-                                val excess = when {
-                                    unclampedX < 0f -> unclampedX
-                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
-                                    else -> 0f
-                                }
-                                physics.onDragStep(dx, dtMs, excess)
-                                val targetOffset = unclampedX.coerceIn(0f, maxOffsetPx)
+                                val targetOffset = (currX - cellWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
                                 coroutineScope.launch { indicatorOffsetPx.snapTo(targetOffset) }
+                                val idx = ((targetOffset + cellWidthPx * 0.5f) / cellWidthPx)
+                                    .toInt()
+                                    .coerceIn(0, 6)
+                                if (idx != hoverIndex) {
+                                    hoverIndex = idx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             }
                         }
 
+                        isPressed = false
                         isDragging = false
                         val targetIdx = if (dragged) {
                             ((indicatorOffsetPx.value + cellWidthPx * 0.5f) / cellWidthPx)
@@ -1907,175 +1905,130 @@ private fun SpringSlidingWeekdayStrip(
                         } else {
                             (downX / cellWidthPx).toInt().coerceIn(0, 6)
                         }
-                        physics.onRelease(wasDrag = dragged, jumpSteps = abs(targetIdx - selectedIndex))
+                        hoverIndex = targetIdx
                         onSelectDate(latestWeekDays[targetIdx])
                         coroutineScope.launch {
                             indicatorOffsetPx.animateTo(
                                 targetValue = targetIdx * cellWidthPx,
                                 animationSpec = spring(
-                                    dampingRatio = 0.72f,
-                                    stiffness = Spring.StiffnessMediumLow
+                                    dampingRatio = 0.80f,
+                                    stiffness = 440f
                                 )
                             )
                         }
                     }
                 }
         ) {
-            // Composite resting pill + unselected dates + active blue clipped dates
+            // Clean iOS sliding weekday option tab highlight (no awkward square liquid-glass distortion)
             Box(
                 modifier = Modifier
+                    .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
+                    .width(cellWidth)
                     .fillMaxSize()
-                    .drawWithContent {
-                        if (isDropletActive) {
-                            val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
-                                physics.morph.value + physics.jellyStretch.value
-                            if (frameTick.isNaN()) return@drawWithContent
-                            dateStripLayer.record {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                        this@drawWithContent.drawContent()
+                    .padding(horizontal = hPadDp, vertical = vPadDp)
+                    .graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
                     }
+                    .clip(pillShape)
+                    .background(activePillBg)
+                    .border(BorderStroke(0.8.dp, activePillBorder), pillShape)
+            )
+
+            // Unselected dates
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Resting soft-gray pill (fades out as crystal droplet inflates)
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset((indicatorOffsetPx.value + physics.overscrollPx.value).roundToInt(), 0) }
-                        .width(cellWidth)
-                        .fillMaxSize()
-                        .padding(horizontal = hPadDp, vertical = vPadDp)
-                        .graphicsLayer {
-                            alpha = if (liquidGlassEnabled) {
-                                (1f - physics.morph.value * 1.45f).coerceIn(0f, 1f)
-                            } else {
-                                1f
+                weekDays.forEach { day ->
+                    val isToday = day == today
+                    val hasCourses = remember(day, weekDays) { hasCourseOn(day) }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = weekdayChinese(day.dayOfWeek),
+                            color = when {
+                                isToday -> palette.accent
+                                hasCourses -> palette.textSecondary
+                                else -> emptyDayNumberColor
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = day.dayOfMonth.toString(),
+                            color = when {
+                                isToday -> palette.accent
+                                hasCourses -> hasClassNumberColor
+                                else -> emptyDayNumberColor
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = when {
+                                isToday -> FontWeight.Bold
+                                hasCourses -> FontWeight.SemiBold
+                                else -> FontWeight.Normal
                             }
-                        }
-                        .clip(capsuleShape)
-                        .background(restPillColor)
-                )
-
-                // Unselected dates
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    weekDays.forEach { day ->
-                        val isToday = day == today
-                        val hasCourses = remember(day, weekDays) { hasCourseOn(day) }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = weekdayChinese(day.dayOfWeek),
-                                color = when {
-                                    isToday -> palette.accent
-                                    hasCourses -> palette.textSecondary
-                                    else -> emptyDayNumberColor
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = day.dayOfMonth.toString(),
-                                color = when {
-                                    isToday -> palette.accent
-                                    hasCourses -> hasClassNumberColor
-                                    else -> emptyDayNumberColor
-                                },
-                                fontSize = 15.sp,
-                                fontWeight = when {
-                                    isToday -> FontWeight.Bold
-                                    hasCourses -> FontWeight.SemiBold
-                                    else -> FontWeight.Normal
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Active iOS Blue dates dynamically clipped to the moving lens Path
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            val m = if (liquidGlassEnabled) physics.morph.value else 0f
-                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
-                            val cx = indicatorOffsetPx.value + physics.overscrollPx.value + cellWidthPx * 0.5f
-                            val cy = size.height * 0.5f
-                            val scaledW = (cellWidthPx - hPadPx * 2f) * lerpFloat(1f, 1.09f, m) * stretch
-                            val scaledH = (size.height - vPadPx * 2f) * lerpFloat(1f, 1.16f, m) / sqrt(stretch)
-                            val cornerPx = minOf(15.dp.toPx() * lerpFloat(1f, 1.12f, m), scaledH * 0.5f)
-                            val clip = Path().apply {
-                                addRoundRect(
-                                    RoundRect(
-                                        left = cx - scaledW * 0.5f,
-                                        top = cy - scaledH * 0.5f,
-                                        right = cx + scaledW * 0.5f,
-                                        bottom = cy + scaledH * 0.5f,
-                                        cornerRadius = CornerRadius(cornerPx, cornerPx)
-                                    )
-                                )
-                            }
-                            clipPath(clip) {
-                                this@drawWithContent.drawContent()
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    weekDays.forEach { day ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = weekdayChinese(day.dayOfWeek),
-                                color = palette.accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = day.dayOfMonth.toString(),
-                                color = palette.accent,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            // Overflowing iOS 26 Crystal Liquid Glass Droplet Lens (ON TOP of dates!)
-            if (isDropletActive) {
-                LiquidGlassDropletOverlay(
-                    barCompositeLayer = dateStripLayer,
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    morphProvider = { physics.morph.value },
-                    jellyStretchProvider = { physics.jellyStretch.value },
-                    centerXProvider = {
-                        indicatorOffsetPx.value + physics.overscrollPx.value + cellWidthPx * 0.5f
+            // Active iOS Blue dates dynamically clipped to the moving weekday tab highlight
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val cx = indicatorOffsetPx.value + cellWidthPx * 0.5f
+                        val cy = size.height * 0.5f
+                        val scaledW = (cellWidthPx - hPadPx * 2f) * pillScale
+                        val scaledH = (size.height - vPadPx * 2f) * pillScale
+                        val cornerPx = minOf(14.dp.toPx() * pillScale, scaledH * 0.5f)
+                        val clip = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    left = cx - scaledW * 0.5f,
+                                    top = cy - scaledH * 0.5f,
+                                    right = cx + scaledW * 0.5f,
+                                    bottom = cy + scaledH * 0.5f,
+                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                )
+                            )
+                        }
+                        clipPath(clip) {
+                            this@drawWithContent.drawContent()
+                        }
                     },
-                    centerYProvider = { stripHeightPx * 0.5f },
-                    baseWidthPx = (cellWidthPx - hPadPx * 2f).coerceAtLeast(4f),
-                    baseHeightPx = (stripHeightPx - vPadPx * 2f).coerceAtLeast(4f),
-                    expandScaleX = 1.09f,
-                    expandScaleY = 1.16f,
-                    cornerRadiusDp = 16.dp,
-                    surroundingColor = palette.solidCard,
-                    refractionHeightDp = 12.dp,
-                    refractionAmountDp = 22.dp,
-                    dispersionDp = 3.8.dp,
-                    centerMagnify = 1.06f
-                )
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                weekDays.forEach { day ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = weekdayChinese(day.dayOfWeek),
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = day.dayOfMonth.toString(),
+                            color = palette.accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }
