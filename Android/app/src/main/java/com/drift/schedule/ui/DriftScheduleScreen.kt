@@ -469,7 +469,7 @@ fun DriftScheduleScreen(
                 val coroutineScope = rememberCoroutineScope()
                 val haptic = LocalHapticFeedback.current
                 val touchSlop = LocalViewConfiguration.current.touchSlop
-                val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 10.dp)
+                val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 5.dp)
                 val barCompositeLayer = rememberGraphicsLayer()
                 var barRootOffset by remember { mutableStateOf(Offset.Zero) }
                 val isDropletActive by remember(state.liquidGlassEnabled) {
@@ -496,12 +496,12 @@ fun DriftScheduleScreen(
                             barRootOffset = coords.positionInRoot()
                         }
                         .graphicsLayer {
-                            val shift = physics.overscrollPx.value * 0.26f
+                            val shift = physics.overscrollPx.value * 0.14f
                             translationX = shift
                             val edgeRatio = if (physics.maxOverscrollPx > 0f) {
                                 (abs(physics.overscrollPx.value) / physics.maxOverscrollPx).coerceIn(0f, 1f)
                             } else 0f
-                            scaleX = 1f + edgeRatio * 0.018f
+                            scaleX = 1f + edgeRatio * 0.008f
                         }
                 ) {
                     val tabCount = tabs.size
@@ -520,8 +520,8 @@ fun DriftScheduleScreen(
                             indicatorOffsetPx.animateTo(
                                 targetValue = tabWidthPx * selectedTabIndex,
                                 animationSpec = spring(
-                                    dampingRatio = 0.72f,
-                                    stiffness = Spring.StiffnessMediumLow
+                                    dampingRatio = 0.80f,
+                                    stiffness = 440f
                                 )
                             )
                         }
@@ -619,8 +619,8 @@ fun DriftScheduleScreen(
                                         indicatorOffsetPx.animateTo(
                                             targetValue = targetIdx * tabWidthPx,
                                             animationSpec = spring(
-                                                dampingRatio = 0.72f,
-                                                stiffness = Spring.StiffnessMediumLow
+                                                dampingRatio = 0.80f,
+                                                stiffness = 440f
                                             )
                                         )
                                     }
@@ -628,12 +628,16 @@ fun DriftScheduleScreen(
                             }
                     ) {
                         // Composite Bar Surface + Resting Pill + Unselected & Active Tabs
-                        // (Recorded into `barCompositeLayer` ONLY while droplet is active for 0-overhead idle!)
+                        // (Recorded into `barCompositeLayer` ONLY while droplet is active; subscribes directly to
+                        //  animated state so every single drag frame updates live with zero stale lag!)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawWithContent {
                                     if (isDropletActive) {
+                                        val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
+                                            physics.morph.value + physics.jellyStretch.value
+                                        if (frameTick.isNaN()) return@drawWithContent
                                         barCompositeLayer.record {
                                             this@drawWithContent.drawContent()
                                         }
@@ -717,11 +721,11 @@ fun DriftScheduleScreen(
                                     .padding(innerPadDp)
                                     .drawWithContent {
                                         val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
-                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.86f, 1.24f)
+                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
                                         val cx = indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
                                         val cy = size.height * 0.5f
-                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.15f, m) * stretch
-                                        val scaledH = size.height * lerpFloat(1f, 1.38f, m) / sqrt(stretch)
+                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.08f, m) * stretch
+                                        val scaledH = size.height * lerpFloat(1f, 1.26f, m) / sqrt(stretch)
                                         val radius = scaledH * 0.5f
                                         val clip = Path().apply {
                                             addRoundRect(
@@ -784,22 +788,22 @@ fun DriftScheduleScreen(
                                 centerYProvider = { barHeightPx * 0.5f },
                                 baseWidthPx = tabWidthPx,
                                 baseHeightPx = innerHeightPx,
-                                expandScaleX = 1.15f,
-                                expandScaleY = 1.38f,
+                                expandScaleX = 1.08f,
+                                expandScaleY = 1.26f,
                                 cornerRadiusDp = null,
                                 pageBackdropLayer = if (LiquidGlassSupport.isAgslSupported) tabBackdropLayer else null,
                                 barRootOffsetProvider = {
                                     Offset(
-                                        x = barRootOffset.x + physics.overscrollPx.value * 0.26f,
+                                        x = barRootOffset.x + physics.overscrollPx.value * 0.14f,
                                         y = barRootOffset.y
                                     )
                                 },
                                 pageBackdropRootOffsetProvider = { tabBackdropRootOffset },
                                 surroundingColor = palette.background,
-                                refractionHeightDp = 18.dp,
-                                refractionAmountDp = 32.dp,
-                                dispersionDp = 5.2.dp,
-                                centerMagnify = 1.075f
+                                refractionHeightDp = 16.dp,
+                                refractionAmountDp = 28.dp,
+                                dispersionDp = 4.8.dp,
+                                centerMagnify = 1.065f
                             )
                         }
                     }
@@ -1830,7 +1834,7 @@ private fun SpringSlidingWeekdayStrip(
         val indicatorOffsetPx = remember { Animatable(selectedIndex * cellWidthPx) }
         var isDragging by remember { mutableStateOf(false) }
         val latestWeekDays by rememberUpdatedState(weekDays)
-        val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 7.dp)
+        val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 4.dp)
         val dateStripLayer = rememberGraphicsLayer()
         val isDropletActive by remember(liquidGlassEnabled) {
             derivedStateOf { liquidGlassEnabled && physics.morph.value > 0.005f }
@@ -1923,6 +1927,9 @@ private fun SpringSlidingWeekdayStrip(
                     .fillMaxSize()
                     .drawWithContent {
                         if (isDropletActive) {
+                            val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
+                                physics.morph.value + physics.jellyStretch.value
+                            if (frameTick.isNaN()) return@drawWithContent
                             dateStripLayer.record {
                                 this@drawWithContent.drawContent()
                             }
@@ -1998,12 +2005,12 @@ private fun SpringSlidingWeekdayStrip(
                         .fillMaxSize()
                         .drawWithContent {
                             val m = if (liquidGlassEnabled) physics.morph.value else 0f
-                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.86f, 1.24f)
+                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
                             val cx = indicatorOffsetPx.value + physics.overscrollPx.value + cellWidthPx * 0.5f
                             val cy = size.height * 0.5f
-                            val scaledW = (cellWidthPx - hPadPx * 2f) * lerpFloat(1f, 1.16f, m) * stretch
-                            val scaledH = (size.height - vPadPx * 2f) * lerpFloat(1f, 1.22f, m) / sqrt(stretch)
-                            val cornerPx = minOf(15.dp.toPx() * lerpFloat(1f, 1.18f, m), scaledH * 0.5f)
+                            val scaledW = (cellWidthPx - hPadPx * 2f) * lerpFloat(1f, 1.09f, m) * stretch
+                            val scaledH = (size.height - vPadPx * 2f) * lerpFloat(1f, 1.16f, m) / sqrt(stretch)
+                            val cornerPx = minOf(15.dp.toPx() * lerpFloat(1f, 1.12f, m), scaledH * 0.5f)
                             val clip = Path().apply {
                                 addRoundRect(
                                     RoundRect(
@@ -2060,14 +2067,14 @@ private fun SpringSlidingWeekdayStrip(
                     centerYProvider = { stripHeightPx * 0.5f },
                     baseWidthPx = (cellWidthPx - hPadPx * 2f).coerceAtLeast(4f),
                     baseHeightPx = (stripHeightPx - vPadPx * 2f).coerceAtLeast(4f),
-                    expandScaleX = 1.16f,
-                    expandScaleY = 1.24f,
-                    cornerRadiusDp = 17.dp,
+                    expandScaleX = 1.09f,
+                    expandScaleY = 1.16f,
+                    cornerRadiusDp = 16.dp,
                     surroundingColor = palette.solidCard,
-                    refractionHeightDp = 13.dp,
-                    refractionAmountDp = 24.dp,
-                    dispersionDp = 4.2.dp,
-                    centerMagnify = 1.07f
+                    refractionHeightDp = 12.dp,
+                    refractionAmountDp = 22.dp,
+                    dispersionDp = 3.8.dp,
+                    centerMagnify = 1.06f
                 )
             }
         }
