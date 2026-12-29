@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,14 +96,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -548,102 +553,44 @@ fun LiquidGlassDropletOverlay(
                     ?: (minOf(size.width, size.height) * 0.5f)
                 val cr = CornerRadius(cRadius, cRadius)
 
-                // 1. Crystal-clear glass dome fill (keeps magnified active icon & label razor sharp underneath)
+                // 1. Single crystal-clear glass dome fill (keeps magnified active icon & label razor sharp underneath)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
                             listOf(
-                                Color.White.copy(alpha = 0.22f * m),
+                                Color.White.copy(alpha = 0.20f * m),
                                 Color.White.copy(alpha = 0.03f * m),
-                                Color.White.copy(alpha = 0.05f * m),
-                                Color.White.copy(alpha = 0.14f * m)
+                                Color.White.copy(alpha = 0.04f * m),
+                                Color.White.copy(alpha = 0.13f * m)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.36f * m),
-                                Color.White.copy(alpha = 0.04f * m),
+                                Color.White.copy(alpha = 0.42f * m),
+                                Color.White.copy(alpha = 0.05f * m),
                                 Color.White.copy(alpha = 0.03f * m),
-                                Color.White.copy(alpha = 0.22f * m)
+                                Color.White.copy(alpha = 0.24f * m)
                             )
                         }
                     ),
                     cornerRadius = cr
                 )
 
-                // 2. Subtle chromatic prism refraction bevel (cyan/violet/warm amber Fresnel edge glints)
-                val prismInset = 2.6.dp.toPx()
-                val prismW = (size.width - prismInset * 2f).coerceAtLeast(2f)
-                val prismH = (size.height - prismInset * 2f).coerceAtLeast(2f)
-                val prismR = (cRadius - prismInset).coerceAtLeast(1f)
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFF64D2FF).copy(alpha = 0.24f * m),
-                                Color.White.copy(alpha = 0.08f * m),
-                                Color(0xFFBF5AF2).copy(alpha = 0.18f * m),
-                                Color(0xFFFF9F0A).copy(alpha = 0.14f * m)
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFF38BDF8).copy(alpha = 0.20f * m),
-                                Color.White.copy(alpha = 0.35f * m),
-                                Color(0xFFA855F7).copy(alpha = 0.14f * m),
-                                Color(0xFFFB923C).copy(alpha = 0.14f * m)
-                            )
-                        },
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height)
-                    ),
-                    topLeft = Offset(prismInset, prismInset),
-                    size = androidx.compose.ui.geometry.Size(prismW, prismH),
-                    cornerRadius = CornerRadius(prismR, prismR),
-                    style = Stroke(width = 2.2.dp.toPx())
-                )
-
-                // 3. Inner bright specular highlight contour (Apple's double-contour glass rim)
-                val innerInset = 1.55.dp.toPx()
-                val innerW = (size.width - innerInset * 2f).coerceAtLeast(2f)
-                val innerH = (size.height - innerInset * 2f).coerceAtLeast(2f)
-                val innerR = (cRadius - innerInset).coerceAtLeast(1f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (isDark) {
-                            listOf(
-                                Color.White.copy(alpha = 0.34f * m),
-                                Color.White.copy(alpha = 0.05f * m),
-                                Color.White.copy(alpha = 0.20f * m)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.94f * m),
-                                Color.White.copy(alpha = 0.24f * m),
-                                Color.White.copy(alpha = 0.72f * m)
-                            )
-                        }
-                    ),
-                    topLeft = Offset(innerInset, innerInset),
-                    size = androidx.compose.ui.geometry.Size(innerW, innerH),
-                    cornerRadius = CornerRadius(innerR, innerR),
-                    style = Stroke(width = 1.1.dp.toPx())
-                )
-
-                // 4. Outermost crisp 360° glass hairline border
+                // 2. Single crisp 360° glass hairline border (zero stacked concentric inner rings!)
                 val strokeW = 0.9.dp.toPx()
                 val inset = strokeW * 0.5f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
                             listOf(
-                                Color.White.copy(alpha = 0.56f * m),
-                                Color.White.copy(alpha = 0.22f * m),
-                                Color.White.copy(alpha = 0.38f * m)
+                                Color.White.copy(alpha = 0.52f * m),
+                                Color.White.copy(alpha = 0.18f * m),
+                                Color.White.copy(alpha = 0.34f * m)
                             )
                         } else {
                             listOf(
-                                Color.Black.copy(alpha = 0.14f * m),
+                                Color.White.copy(alpha = 0.82f * m),
                                 Color.Black.copy(alpha = 0.10f * m),
-                                Color.Black.copy(alpha = 0.22f * m)
+                                Color.Black.copy(alpha = 0.18f * m)
                             )
                         }
                     ),
@@ -1031,19 +978,31 @@ fun LiquidGlassPopoverMenu(
         val screenWidthPx = with(density) { maxWidth.toPx() }
         val screenHeightPx = with(density) { maxHeight.toPx() }
         var hostRootOffset by remember { mutableStateOf(Offset.Zero) }
+        val anchorCircleDiameterPx = with(density) { 36.dp.toPx() }
+        val anchorRadiusPx = anchorCircleDiameterPx * 0.5f
+        val menuGapBelowButtonPx = with(density) { 10.dp.toPx() }
 
-        val targetLeftPx = if (anchorTopRightInRoot != Offset.Zero) {
-            (anchorTopRightInRoot.x - hostRootOffset.x - menuWidthPx)
-                .coerceIn(edgeMarginPx, (screenWidthPx - menuWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+        val anchorRightX = if (anchorTopRightInRoot != Offset.Zero) {
+            anchorTopRightInRoot.x - hostRootOffset.x
         } else {
-            (screenWidthPx - menuWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+            screenWidthPx - edgeMarginPx
         }
-        val targetTopPx = if (anchorTopRightInRoot != Offset.Zero) {
-            (anchorTopRightInRoot.y - hostRootOffset.y)
-                .coerceIn(edgeMarginPx, (screenHeightPx - 260f).coerceAtLeast(edgeMarginPx))
+        val anchorTopY = if (anchorTopRightInRoot != Offset.Zero) {
+            anchorTopRightInRoot.y - hostRootOffset.y
         } else {
-            with(density) { 56.dp.toPx() }
+            with(density) { 48.dp.toPx() }
         }
+        val anchorCx = anchorRightX - anchorRadiusPx
+        val anchorCy = anchorTopY + anchorRadiusPx
+        val anchorBottomY = anchorTopY + anchorCircleDiameterPx
+
+        // Positioned strictly BELOW the circular button (never covering the button!)
+        val targetLeftPx = (anchorRightX - menuWidthPx)
+            .coerceIn(edgeMarginPx, (screenWidthPx - menuWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+        val settledTopPx = (anchorBottomY + menuGapBelowButtonPx)
+            .coerceIn(edgeMarginPx, (screenHeightPx - 260f).coerceAtLeast(edgeMarginPx))
+        val pivotFracX = ((anchorCx - targetLeftPx) / menuWidthPx).coerceIn(0.15f, 0.94f)
+        val initialTravelYPx = -(menuGapBelowButtonPx + anchorRadiusPx * 1.40f)
 
         // Full-screen transparent scrim catches outside taps to morph-close the menu
         Box(
@@ -1062,10 +1021,106 @@ fun LiquidGlassPopoverMenu(
                 }
         )
 
-        // Morphing iOS 26 Liquid Glass Popover Card
+        // Liquid Glass Metaball Fusion Neck connecting the circular button & emerging/collapsing menu
+        if (anchorTopRightInRoot != Offset.Zero) {
+            val neckFillColor = if (palette.isDark) {
+                Color(0xFF28282E).copy(alpha = 0.86f)
+            } else {
+                Color.White.copy(alpha = 0.92f)
+            }
+            val neckRimColor = if (palette.isDark) {
+                Color.White.copy(alpha = 0.34f)
+            } else {
+                Color.Black.copy(alpha = 0.12f)
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val m = morphAnim.value.coerceIn(0f, 1f)
+                if (m <= 0.03f || m >= 0.80f) return@Canvas
+                val t = ((m - 0.03f) / 0.77f).coerceIn(0f, 1f)
+                val fusion = sin(t * PI).toFloat().coerceIn(0f, 1f)
+                if (fusion <= 0.02f) return@Canvas
+
+                val liveTravelY = lerpFloat(initialTravelYPx, 0f, m)
+                val liveMenuTopY = settledTopPx + liveTravelY
+                val topY = anchorCy + anchorRadiusPx * 0.45f
+                val botY = maxOf(liveMenuTopY + 10.dp.toPx(), topY + 4.dp.toPx())
+                val spanY = (botY - topY).coerceAtLeast(2f)
+                val midY = topY + spanY * 0.50f
+
+                val topHalfW = anchorRadiusPx * lerpFloat(0.74f, 0.24f, t)
+                val botHalfW = anchorRadiusPx * lerpFloat(0.84f, 0.34f, t)
+                val waistHalfW = (minOf(topHalfW, botHalfW) * lerpFloat(0.78f, 0.14f, t))
+                    .coerceAtLeast(1.1.dp.toPx())
+
+                val neckPath = Path().apply {
+                    moveTo(anchorCx - topHalfW, topY)
+                    lineTo(anchorCx + topHalfW, topY)
+                    cubicTo(
+                        anchorCx + topHalfW * 0.85f, topY + spanY * 0.28f,
+                        anchorCx + waistHalfW, midY - spanY * 0.16f,
+                        anchorCx + waistHalfW, midY
+                    )
+                    cubicTo(
+                        anchorCx + waistHalfW, midY + spanY * 0.16f,
+                        anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
+                        anchorCx + botHalfW, botY
+                    )
+                    lineTo(anchorCx - botHalfW, botY)
+                    cubicTo(
+                        anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
+                        anchorCx - waistHalfW, midY + spanY * 0.16f,
+                        anchorCx - waistHalfW, midY
+                    )
+                    cubicTo(
+                        anchorCx - waistHalfW, midY - spanY * 0.16f,
+                        anchorCx - topHalfW * 0.85f, topY + spanY * 0.28f,
+                        anchorCx - topHalfW, topY
+                    )
+                    close()
+                }
+                drawPath(
+                    path = neckPath,
+                    color = neckFillColor.copy(alpha = neckFillColor.alpha * fusion)
+                )
+
+                // Draw only the left & right concave liquid-glass meniscus edges (no seam lines)
+                val leftCurve = Path().apply {
+                    moveTo(anchorCx - topHalfW, topY)
+                    cubicTo(
+                        anchorCx - topHalfW * 0.85f, topY + spanY * 0.28f,
+                        anchorCx - waistHalfW, midY - spanY * 0.16f,
+                        anchorCx - waistHalfW, midY
+                    )
+                    cubicTo(
+                        anchorCx - waistHalfW, midY + spanY * 0.16f,
+                        anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
+                        anchorCx - botHalfW, botY
+                    )
+                }
+                val rightCurve = Path().apply {
+                    moveTo(anchorCx + topHalfW, topY)
+                    cubicTo(
+                        anchorCx + topHalfW * 0.85f, topY + spanY * 0.28f,
+                        anchorCx + waistHalfW, midY - spanY * 0.16f,
+                        anchorCx + waistHalfW, midY
+                    )
+                    cubicTo(
+                        anchorCx + waistHalfW, midY + spanY * 0.16f,
+                        anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
+                        anchorCx + botHalfW, botY
+                    )
+                }
+                val rimStroke = Stroke(width = 0.85.dp.toPx())
+                val edgeColor = neckRimColor.copy(alpha = neckRimColor.alpha * fusion)
+                drawPath(path = leftCurve, color = edgeColor, style = rimStroke)
+                drawPath(path = rightCurve, color = edgeColor, style = rimStroke)
+            }
+        }
+
+        // Morphing iOS 26 Liquid Glass Popover Card (pulls down out of the button & settles cleanly BELOW it)
         Box(
             modifier = Modifier
-                .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
+                .offset { IntOffset(targetLeftPx.roundToInt(), settledTopPx.roundToInt()) }
                 .width(menuWidth)
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInRoot()
@@ -1078,17 +1133,19 @@ fun LiquidGlassPopoverMenu(
                 }
                 .graphicsLayer {
                     val m = morphAnim.value.coerceIn(0f, 1f)
-                    val cornerDp = lerpFloat(76f, 24f, m).dp
+                    val cornerDp = lerpFloat(54f, 22f, m).dp
                     val liveShape = RoundedCornerShape(cornerDp)
-                    transformOrigin = TransformOrigin(0.90f, 0.04f)
-                    scaleX = lerpFloat(0.18f, 1.0f, m)
-                    scaleY = lerpFloat(0.15f, 1.0f, m)
-                    alpha = (m * 2.5f).coerceIn(0f, 1f)
-                    shadowElevation = (20.dp * m).toPx()
+                    val minScaleX = (anchorCircleDiameterPx / menuWidthPx).coerceIn(0.12f, 0.24f)
+                    transformOrigin = TransformOrigin(pivotFracX, 0f)
+                    translationY = lerpFloat(initialTravelYPx, 0f, m)
+                    scaleX = lerpFloat(minScaleX, 1.0f, m)
+                    scaleY = lerpFloat(0.16f, 1.0f, m)
+                    alpha = (m * 3.0f).coerceIn(0f, 1f)
+                    shadowElevation = (18.dp * m).toPx()
                     shape = liveShape
                     clip = true
-                    ambientShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.46f else 0.13f)
-                    spotShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.54f else 0.20f)
+                    ambientShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.44f else 0.12f)
+                    spotShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.18f)
                 }
         ) {
             // Layer 1: Real-time AGSL optical refraction & crystal blur of screen content behind the menu
@@ -1097,7 +1154,7 @@ fun LiquidGlassPopoverMenu(
                     backdropLayer = backdropLayer,
                     relativeOffsetProvider = { menuRootOffset - backdropRootOffset },
                     size = menuSize,
-                    cornerRadius = 24.dp,
+                    cornerRadius = 22.dp,
                     isDark = palette.isDark,
                     blurDp = 8.dp,
                     refractionHeightDp = 22.dp,
@@ -1110,43 +1167,15 @@ fun LiquidGlassPopoverMenu(
                 )
             }
 
-            // Layer 2: Luminous translucent glass veil + double-contour glass rim
+            // Layer 2: Luminous translucent glass veil + single crisp glass rim
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(glassVeilBrush)
                     .drawBehind {
                         val m = morphAnim.value.coerceIn(0f, 1f)
-                        val cPx = lerpFloat(76f, 24f, m).dp.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                        val innerInset = 1.4.dp.toPx()
-                        val innerR = (cPx - innerInset).coerceAtLeast(1f)
-                        // Bright inner specular glass contour
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                if (palette.isDark) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.04f),
-                                        Color.White.copy(alpha = 0.12f)
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.90f),
-                                        Color.White.copy(alpha = 0.20f),
-                                        Color.White.copy(alpha = 0.55f)
-                                    )
-                                }
-                            ),
-                            topLeft = Offset(innerInset, innerInset),
-                            size = androidx.compose.ui.geometry.Size(
-                                (size.width - innerInset * 2f).coerceAtLeast(2f),
-                                (size.height - innerInset * 2f).coerceAtLeast(2f)
-                            ),
-                            cornerRadius = CornerRadius(innerR, innerR),
-                            style = Stroke(width = 1.0.dp.toPx())
-                        )
-                        // Crisp outermost 360° glass hairline border
-                        val strokeW = 0.9.dp.toPx()
+                        val cPx = lerpFloat(54f, 22f, m).dp.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                        val strokeW = 0.85.dp.toPx()
                         val inset = strokeW * 0.5f
                         drawRoundRect(
                             brush = outerRimBrush,
@@ -1773,7 +1802,7 @@ fun LiquidGlassSegmentedControl(
                         .width(segWidth)
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = if (liquidGlass) (1f - physics.morph.value * 1.35f).coerceIn(0f, 1f) else 1f
+                            alpha = if (liquidGlass) (1f - physics.morph.value * 3.8f).coerceIn(0f, 1f) else 1f
                         }
                         .shadow(
                             elevation = if (palette.isDark) 2.dp else 1.5.dp,
@@ -1969,6 +1998,216 @@ private fun RealLensBlurBackdrop(
                 }
             }
     )
+}
+
+/**
+ * Reusable iOS 26 Liquid Glass Pill CTA Button (for primary tinted glass actions & frosted glass secondary actions).
+ */
+@Composable
+fun LiquidGlassPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    primary: Boolean = true,
+    enabled: Boolean = true,
+    height: Dp = 48.dp,
+    tint: Color = LocalGlassPalette.current.accent
+) {
+    val palette = LocalGlassPalette.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) (if (liquidGlass) 1.028f else 0.97f) else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 480f),
+        label = "liquidGlassPillBtnScale"
+    )
+    val shape = RoundedCornerShape(99.dp)
+
+    val fillBrush = when {
+        primary -> Brush.verticalGradient(
+            listOf(
+                tint.copy(alpha = if (enabled) (if (liquidGlass) 0.92f else 1f) else 0.40f),
+                tint.copy(alpha = if (enabled) (if (liquidGlass) 0.80f else 1f) else 0.34f)
+            )
+        )
+        palette.isDark -> Brush.verticalGradient(
+            listOf(
+                Color(0xFF34343A).copy(alpha = if (liquidGlass) 0.78f else 0.92f),
+                Color(0xFF222226).copy(alpha = if (liquidGlass) 0.84f else 0.96f)
+            )
+        )
+        else -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (liquidGlass) 0.90f else 0.98f),
+                Color(0xFFF3F5FA).copy(alpha = if (liquidGlass) 0.78f else 0.95f)
+            )
+        )
+    }
+    val rimBrush = when {
+        primary -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.46f),
+                Color.White.copy(alpha = 0.14f)
+            )
+        )
+        palette.isDark -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.34f),
+                Color.White.copy(alpha = 0.12f)
+            )
+        )
+        else -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.92f),
+                Color.Black.copy(alpha = 0.12f)
+            )
+        )
+    }
+    val contentColor = when {
+        primary -> Color.White.copy(alpha = if (enabled) 1f else 0.75f)
+        else -> if (enabled) tint else palette.textTertiary
+    }
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = if (liquidGlass && enabled) (if (primary) 8.dp else 5.dp) else 0.dp,
+                shape = shape,
+                ambientColor = if (primary) tint.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.08f),
+                spotColor = if (primary) tint.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.12f)
+            )
+            .clip(shape)
+            .background(fillBrush)
+            .border(BorderStroke(0.85.dp, rimBrush), shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Reusable iOS 26 Liquid Glass Dialog Card (replaces flat Material AlertDialog for pickers & forms
+ * such as Dorm Tree Picker, Manual Exam Dialog, etc.) with spring entrance & crisp glass rim.
+ */
+@Composable
+fun LiquidGlassDialogCard(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val palette = LocalGlassPalette.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val enterAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)
+        )
+    }
+
+    val shape = RoundedCornerShape(26.dp)
+    val surfaceBrush = if (palette.isDark) {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF26262C).copy(alpha = if (liquidGlass) 0.90f else 0.98f),
+                Color(0xFF1A1A1E).copy(alpha = if (liquidGlass) 0.94f else 0.99f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (liquidGlass) 0.92f else 0.99f),
+                Color(0xFFF6F7FB).copy(alpha = if (liquidGlass) 0.88f else 0.98f)
+            )
+        )
+    }
+    val rimBrush = if (palette.isDark) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.36f),
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.22f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color.Black.copy(alpha = 0.08f),
+                Color.Black.copy(alpha = 0.14f)
+            )
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .graphicsLayer {
+                    val t = enterAnim.value.coerceIn(0f, 1f)
+                    scaleX = lerpFloat(0.92f, 1f, t)
+                    scaleY = lerpFloat(0.92f, 1f, t)
+                    alpha = t
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (liquidGlass) 22.dp else 12.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.14f),
+                        spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.56f else 0.20f)
+                    )
+                    .clip(shape)
+                    .background(surfaceBrush)
+                    .border(BorderStroke(0.9.dp, rimBrush), shape)
+                    .padding(18.dp),
+                content = content
+            )
+        }
+    }
 }
 
 /**

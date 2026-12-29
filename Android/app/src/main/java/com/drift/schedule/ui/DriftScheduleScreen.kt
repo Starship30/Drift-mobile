@@ -727,7 +727,7 @@ fun DriftScheduleScreen(
                                     .fillMaxSize()
                                     .graphicsLayer {
                                         alpha = if (state.liquidGlassEnabled) {
-                                            (1f - physics.morph.value * 1.45f).coerceIn(0f, 1f)
+                                            (1f - physics.morph.value * 3.8f).coerceIn(0f, 1f)
                                         } else {
                                             1f
                                         }
@@ -1161,9 +1161,11 @@ private fun ScheduleMainPage(
                                         )
                                     }
                                     .graphicsLayer {
-                                        // Seamlessly blends into the morphing Liquid Glass popover droplet when opened
+                                        // Button stays visible above the dropdown menu and gently swells during liquid pull-out/fusion
                                         val m = partnerMenuMorphProvider().coerceIn(0f, 1f)
-                                        alpha = (1f - m * 1.45f).coerceIn(0f, 1f)
+                                        val s = lerpFloat(1f, 1.08f, m)
+                                        scaleX = s
+                                        scaleY = s
                                     }
                                     .clip(CircleShape)
                                     .pointerInput(state.hasPartnerSchedule) {

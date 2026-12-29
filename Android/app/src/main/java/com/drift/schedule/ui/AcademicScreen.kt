@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,10 +61,14 @@ import androidx.compose.ui.unit.sp
 import com.drift.schedule.data.ExamItem
 import com.drift.schedule.data.GradeLesson
 import com.drift.schedule.ui.theme.IosCircleIconButton
+import com.drift.schedule.ui.theme.LiquidGlassDialogCard
+import com.drift.schedule.ui.theme.LiquidGlassPillButton
 import com.drift.schedule.ui.theme.LiquidGlassSegmentedControl
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.LocalGlassPalette
+import com.drift.schedule.ui.theme.LocalLiquidGlassEnabled
 import com.drift.schedule.ui.theme.iosCardSurface
+import com.drift.schedule.ui.theme.iosGlassPebbleSurface
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
@@ -803,16 +810,24 @@ private fun SemesterFilterChip(
     onClick: () -> Unit
 ) {
     val palette = LocalGlassPalette.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pillShape = RoundedCornerShape(99.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(99.dp))
-            .background(
-                if (selected) palette.accent
-                else if (palette.isDark) Color.White.copy(alpha = 0.10f)
-                else Color.Black.copy(alpha = 0.06f)
+            .iosGlassPebbleSurface(
+                liquidGlassEnabled = liquidGlass,
+                shape = pillShape,
+                isPressed = isPressed,
+                accentFill = if (selected) palette.accent else null
             )
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
@@ -924,15 +939,35 @@ private fun ManualExamDialog(
     val validDate = runCatching { LocalDate.parse(date.trim()) }.isSuccess
     val canSave = name.trim().isNotEmpty() && validDate
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.solidCard,
-        titleContentColor = palette.textPrimary,
-        textContentColor = palette.textSecondary,
-        title = { Text("手动添加考试", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-        text = {
+    LiquidGlassDialogCard(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+            ) {
+                Text(
+                    text = "手动添加考试",
+                    color = palette.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                IosCircleIconButton(
+                    icon = IosIcons.Close,
+                    contentDescription = "关闭",
+                    onClick = onDismiss,
+                    tint = palette.textSecondary,
+                    circleSize = 34.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
@@ -998,21 +1033,30 @@ private fun ManualExamDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(name.trim(), typeName.trim(), date.trim(), start.trim(), end.trim(), place.trim(), seat.trim(), remark.trim()) },
-                enabled = canSave
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("保存", color = if (canSave) palette.accent else palette.textTertiary, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", color = palette.textSecondary)
+                LiquidGlassPillButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    primary = false,
+                    tint = palette.textSecondary,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                LiquidGlassPillButton(
+                    text = "保存",
+                    onClick = { onSave(name.trim(), typeName.trim(), date.trim(), start.trim(), end.trim(), place.trim(), seat.trim(), remark.trim()) },
+                    primary = true,
+                    enabled = canSave,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -1026,21 +1070,34 @@ private fun ExamMetaDialog(
     var seat by remember(exam.id) { mutableStateOf(exam.seatNo) }
     var remark by remember(exam.id) { mutableStateOf(exam.remark) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.solidCard,
-        titleContentColor = palette.textPrimary,
-        textContentColor = palette.textSecondary,
-        title = {
-            Text(
-                text = exam.courseName,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        text = {
+    LiquidGlassDialogCard(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+            ) {
+                Text(
+                    text = exam.courseName,
+                    color = palette.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(end = 44.dp)
+                )
+                IosCircleIconButton(
+                    icon = IosIcons.Close,
+                    contentDescription = "关闭",
+                    onClick = onDismiss,
+                    tint = palette.textSecondary,
+                    circleSize = 34.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "${exam.date} ${exam.timeRangeLabel()}\n${exam.placeName.ifBlank { "考场待定" }}",
@@ -1065,23 +1122,38 @@ private fun ExamMetaDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSaveMeta(seat, remark) }) {
-                Text("保存", color = palette.accent, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text("删除", color = palette.danger)
-                    }
+                    LiquidGlassPillButton(
+                        text = "删除",
+                        onClick = onDelete,
+                        primary = false,
+                        tint = palette.danger,
+                        height = 44.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    LiquidGlassPillButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        primary = false,
+                        tint = palette.textSecondary,
+                        height = 44.dp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                TextButton(onClick = onDismiss) {
-                    Text("取消", color = palette.textSecondary)
-                }
+                LiquidGlassPillButton(
+                    text = "保存",
+                    onClick = { onSaveMeta(seat, remark) },
+                    primary = true,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-    )
+    }
 }

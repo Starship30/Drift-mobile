@@ -953,4 +953,21 @@ object IosIcons {
             }
         }
     }
+
+    /** SF `xmark` */
+    val Close: ImageVector by lazy {
+        sfIcon("IosClose") {
+            path(
+                stroke = stroke,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6.5f, 6.5f)
+                lineTo(17.5f, 17.5f)
+                moveTo(17.5f, 6.5f)
+                lineTo(6.5f, 17.5f)
+            }
+        }
+    }
 }

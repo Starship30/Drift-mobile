@@ -58,6 +58,8 @@ import com.drift.schedule.data.UtilityMeter
 import com.drift.schedule.data.UtilityUsageStats
 import com.drift.schedule.ui.theme.IosCircleIconButton
 import com.drift.schedule.ui.theme.IosIcons
+import com.drift.schedule.ui.theme.LiquidGlassDialogCard
+import com.drift.schedule.ui.theme.LiquidGlassPillButton
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import com.drift.schedule.ui.theme.iosCardSurface
 import java.time.Instant
@@ -237,7 +239,7 @@ fun LifeScreen(
                             unit = lightMeter?.unit ?: "度",
                             subtitle = formatUsageSubtitle(lightMeter, lightStats),
                             warningColor = meterWarningColor(lightMeter),
-                            liquidGlassEnabled = false,
+                            liquidGlassEnabled = state.liquidGlassEnabled,
                             modifier = Modifier.weight(1f)
                         )
 
@@ -250,7 +252,7 @@ fun LifeScreen(
                             unit = acMeter?.unit ?: "度",
                             subtitle = formatUsageSubtitle(acMeter, acStats),
                             warningColor = meterWarningColor(acMeter),
-                            liquidGlassEnabled = false,
+                            liquidGlassEnabled = state.liquidGlassEnabled,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -268,7 +270,7 @@ fun LifeScreen(
                             unit = waterMeter?.unit ?: "吨",
                             subtitle = formatUsageSubtitle(waterMeter, waterStats),
                             warningColor = meterWarningColor(waterMeter),
-                            liquidGlassEnabled = false,
+                            liquidGlassEnabled = state.liquidGlassEnabled,
                             modifier = Modifier.weight(1f)
                         )
 
@@ -302,7 +304,7 @@ fun LifeScreen(
                             unit = netUnit,
                             subtitle = netSub,
                             warningColor = netWarnColor,
-                            liquidGlassEnabled = false,
+                            liquidGlassEnabled = state.liquidGlassEnabled,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -313,8 +315,7 @@ fun LifeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(palette.solidCard)
+                                .iosCardSurface(liquidGlassEnabled = state.liquidGlassEnabled, cornerRadius = 18.dp)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -330,55 +331,33 @@ fun LifeScreen(
                         }
                     }
 
-                    // Quick Action: Launch WeChat (校园e码通)
+                    // Quick Action: Select Dorm & Launch WeChat (校园e码通) with iOS 26 Liquid Glass pills
                     if (utility.meters.isEmpty() && state.credentials.isConfigured) {
-                        OutlinedButton(
-                            onClick = { showRealDormDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                        ) {
-                        Text(
+                        LiquidGlassPillButton(
                             text = "账号未自动绑定？点击选择真实宿舍",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.accent
+                            onClick = { showRealDormDialog = true },
+                            primary = false,
+                            height = 46.dp,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                }
 
-                Button(
-                    onClick = {
-                        val launchIntent = context.packageManager.getLaunchIntentForPackage("com.tencent.mm")
-                        if (launchIntent != null) {
-                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(launchIntent) }
-                        } else {
-                            viewModel.postToast("未检测到微信客户端")
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(
-                        imageVector = IosIcons.Paperplane,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
+                    LiquidGlassPillButton(
                         text = "前往微信充值（校园e码通）",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
+                        icon = IosIcons.Paperplane,
+                        onClick = {
+                            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.tencent.mm")
+                            if (launchIntent != null) {
+                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(launchIntent) }
+                            } else {
+                                viewModel.postToast("未检测到微信客户端")
+                            }
+                        },
+                        primary = true,
+                        height = 48.dp,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                }
                 }
             }
         }
@@ -476,25 +455,118 @@ internal fun RealDormTreePickerDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.solidCard,
-        titleContentColor = palette.textPrimary,
-        textContentColor = palette.textSecondary,
-        title = {
-            Column {
-                Text(text = stepTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                if (breadcrumb.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = breadcrumb, fontSize = 12.sp, color = palette.accent)
-                }
-            }
-        },
-        text = {
+    val stepLabels = listOf("区域", "楼栋", "楼层", "宿舍")
+    LiquidGlassDialogCard(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header row: circular Liquid Glass back button + centered title + circular close button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(280.dp)
+                    .height(44.dp)
+            ) {
+                if (step > 0) {
+                    IosCircleIconButton(
+                        icon = IosIcons.ChevronLeft,
+                        contentDescription = "上一步",
+                        onClick = { step -= 1 },
+                        circleSize = 34.dp,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                }
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = stepTitle,
+                        color = palette.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (breadcrumb.isNotBlank()) {
+                        Text(
+                            text = breadcrumb,
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IosCircleIconButton(
+                    icon = IosIcons.Close,
+                    contentDescription = "关闭",
+                    onClick = onDismiss,
+                    tint = palette.textSecondary,
+                    circleSize = 34.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 4-step Liquid Glass step indicator pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                stepLabels.forEachIndexed { idx, label ->
+                    val active = idx == step
+                    val done = idx < step
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(
+                                when {
+                                    active -> palette.accent.copy(alpha = if (palette.isDark) 0.28f else 0.14f)
+                                    done -> palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.07f)
+                                    else -> if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+                                }
+                            )
+                            .border(
+                                BorderStroke(
+                                    0.7.dp,
+                                    if (active) palette.accent.copy(alpha = 0.45f)
+                                    else if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+                                ),
+                                RoundedCornerShape(99.dp)
+                            )
+                            .clickable(enabled = done) { step = idx }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = when {
+                                active -> palette.accent
+                                done -> palette.textPrimary
+                                else -> palette.textTertiary
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Grouped glass list container
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(296.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (palette.isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.03f))
+                    .border(
+                        BorderStroke(
+                            0.7.dp,
+                            if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
             ) {
                 when {
                     loading -> {
@@ -508,7 +580,9 @@ internal fun RealDormTreePickerDialog(
                             text = errorMsg!!,
                             color = palette.danger,
                             fontSize = 13.sp,
-                            modifier = Modifier.align(Alignment.Center)
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 16.dp)
                         )
                     }
                     currentList.isEmpty() -> {
@@ -524,11 +598,13 @@ internal fun RealDormTreePickerDialog(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             currentList.forEachIndexed { idx, item ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             when (step) {
                                                 0 -> {
@@ -589,7 +665,6 @@ internal fun RealDormTreePickerDialog(
                                                             .joinToString(",")
                                                         onSelected(fullLabel, combinedIds)
                                                     } else {
-                                                        // Fallback: check if AC meters live in a sibling AC building (e.g. "南一C栋空调")
                                                         val bldgName = chosenBldg?.second.orEmpty()
                                                         val bldgBase = bldgName.replace("空调", "").trim()
                                                         val acBldg = buildings.firstOrNull { b ->
@@ -622,13 +697,14 @@ internal fun RealDormTreePickerDialog(
                                                 }
                                             }
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = item.second,
                                         color = palette.textPrimary,
                                         fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Icon(
@@ -639,27 +715,19 @@ internal fun RealDormTreePickerDialog(
                                     )
                                 }
                                 if (idx < currentList.lastIndex) {
-                                    HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = palette.separator,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (step > 0) {
-                TextButton(onClick = { step -= 1 }) {
-                    Text("上一步", color = palette.accent)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", color = palette.textSecondary)
-            }
         }
-    )
+    }
 }
 
 @Composable
