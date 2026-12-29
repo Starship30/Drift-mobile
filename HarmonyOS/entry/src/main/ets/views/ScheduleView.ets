@@ -1,15 +1,19 @@
 import { curves } from '@kit.ArkUI';
 import {
+  applyOverridesAndNotesForWeek,
   CourseItem,
+  CourseNoteEntry,
   createDefaultAppConfig,
-  createMockPartnerScheduleData,
-  createMockScheduleData,
+  createEmptyPartnerScheduleData,
+  createEmptyScheduleData,
+  DEFAULT_SECTION_TIMES,
   DriftAppConfig,
   getCourseTimeRange,
   getCurrentWeekNumber,
   getWeekDayHeaders,
   resolveCourseThemeColor,
   ScheduleData,
+  ScheduleOverride,
   SectionTime,
   WeekDayHeader
 } from '../model/ScheduleModels';
@@ -29,9 +33,12 @@ function applyHexAlpha(hex: string, alphaHex: string): string {
 
 @Component
 export struct ScheduleView {
-  @Prop mySchedule: ScheduleData = createMockScheduleData();
-  @Prop partnerSchedule: ScheduleData = createMockPartnerScheduleData();
+  @Prop mySchedule: ScheduleData = createEmptyScheduleData();
+  @Prop partnerSchedule: ScheduleData = createEmptyPartnerScheduleData();
   @Prop appConfig: DriftAppConfig = createDefaultAppConfig();
+  @Prop overrides: ScheduleOverride[] = [];
+  @Prop courseNotes: CourseNoteEntry[] = [];
+  @Prop customSectionTimes: SectionTime[] = DEFAULT_SECTION_TIMES;
   @Prop topSafeHeight: number = 0;
   @Prop bottomInsetHeight: number = 104;
   @Prop syncBannerText: string = '';
@@ -54,6 +61,10 @@ export struct ScheduleView {
   @State gridRowHeight: number = 42;
 
   onRefreshRequest: () => void = () => {};
+  onOpenAddCustomCourse: (currentWeek: number) => void = () => {};
+  onSaveCourseNote: (course: CourseItem, noteText: string) => void = () => {};
+  onSkipCourse: (course: CourseItem, weekNum: number, scope: string) => void = () => {};
+  onDeleteCustomCourse: (courseId: string) => void = () => {};
 
   aboutToAppear(): void {
     const active: ScheduleData = this.getActiveSchedule();
@@ -112,9 +123,10 @@ export struct ScheduleView {
         dateText = `${parts[0]}月${parts[1]}日`;
       }
     }
+    const rawSemCode: string = this.getActiveSchedule().semester.semesterCode ?? '';
     const semTag: string = this.isPartnerMode
       ? `${this.appConfig.partnerName.length > 0 ? this.appConfig.partnerName : '星'}的课表`
-      : '2026-2027-1';
+      : (rawSemCode.length > 0 ? rawSemCode : '2026-2027-1');
     return `${dateText} · ${semTag}`;
   }
 
@@ -132,12 +144,22 @@ export struct ScheduleView {
     return parts.length > 0 ? `${parts[0]}月` : '';
   }
 
+  private getEffectiveSectionTimes(): SectionTime[] {
+    if (this.customSectionTimes.length > 0) {
+      return this.customSectionTimes;
+    }
+    return this.getActiveSchedule().semester.sectionTimes;
+  }
+
   private getCoursesForDayInWeek(dayOfWeek: number, weekNum: number): CourseItem[] {
     const active: ScheduleData = this.getActiveSchedule();
+    const weekCourses: CourseItem[] = this.isPartnerMode
+      ? active.courses.filter((item: CourseItem) => item.weeks.includes(weekNum))
+      : applyOverridesAndNotesForWeek(active.courses, this.overrides, this.courseNotes, weekNum);
     const result: CourseItem[] = [];
-    for (let i = 0; i < active.courses.length; i++) {
-      const item: CourseItem = active.courses[i];
-      if (item.dayOfWeek === dayOfWeek && item.weeks.includes(weekNum)) {
+    for (let i = 0; i < weekCourses.length; i++) {
+      const item: CourseItem = weekCourses[i];
+      if (item.dayOfWeek === dayOfWeek) {
         result.push(item);
       }
     }
@@ -207,10 +229,21 @@ export struct ScheduleView {
     if (this.selectedCourse !== null) {
       CourseDetailSheet({
         course: this.selectedCourse,
-        sectionTimes: this.getActiveSchedule().semester.sectionTimes,
+        sectionTimes: this.getEffectiveSectionTimes(),
         sectionTimeRanges: this.getActiveSchedule().semester.sectionTimeRanges ?? [],
+        currentWeek: this.currentWeek,
+        isPartnerMode: this.isPartnerMode,
         liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
         bottomSafeHeight: 24,
+        onSaveNote: (course: CourseItem, noteText: string) => {
+          this.onSaveCourseNote(course, noteText);
+        },
+        onSkipCourse: (course: CourseItem, weekNum: number, scope: string) => {
+          this.onSkipCourse(course, weekNum, scope);
+        },
+        onDeleteCustomCourse: (courseId: string) => {
+          this.onDeleteCustomCourse(courseId);
+        },
         onClose: () => {
           this.showCourseSheet = false;
         }
@@ -221,21 +254,40 @@ export struct ScheduleView {
   @Builder
   private buildNavHeader() {
     Row() {
-      // 左侧：日列表 / 周网格切换按钮（液态玻璃悬浮圆钮 + 系统 SymbolGlyph）
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph(this.isGridMode ? $r('sys.symbol.list_bullet') : $r('sys.symbol.square_grid_2x2'))
-          .fontSize(17)
-          .fontColor([$r('app.color.drift_accent')])
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+      // 左侧：日列表 / 周网格切换 + 添加自定义日程
+      Row({ space: 6 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.isGridMode ? $r('sys.symbol.list_bullet') : $r('sys.symbol.square_grid_2x2'))
+            .fontSize(17)
+            .fontColor([$r('app.color.drift_accent')])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        }
+        .width(34)
+        .height(34)
+        .attributeModifier(
+          new LiquidGlassModifier(this.appConfig.liquidGlassEnabled, LiquidGlassVariant.BUTTON, 17)
+        )
+        .onClick(() => {
+          this.isGridMode = !this.isGridMode;
+        })
+
+        if (!this.isPartnerMode) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(16)
+              .fontColor([$r('app.color.drift_accent')])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(34)
+          .height(34)
+          .attributeModifier(
+            new LiquidGlassModifier(this.appConfig.liquidGlassEnabled, LiquidGlassVariant.BUTTON, 17)
+          )
+          .onClick(() => {
+            this.onOpenAddCustomCourse(this.currentWeek);
+          })
+        }
       }
-      .width(34)
-      .height(34)
-      .attributeModifier(
-        new LiquidGlassModifier(this.appConfig.liquidGlassEnabled, LiquidGlassVariant.BUTTON, 17)
-      )
-      .onClick(() => {
-        this.isGridMode = !this.isGridMode;
-      })
 
       Blank()
 
@@ -554,7 +606,7 @@ export struct ScheduleView {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        Text(`${getCourseTimeRange(course, this.getActiveSchedule().semester.sectionTimes, this.getActiveSchedule().semester.sectionTimeRanges)}  ${course.location}  ${course.teacher}`)
+        Text(`${getCourseTimeRange(course, this.getEffectiveSectionTimes(), this.getActiveSchedule().semester.sectionTimeRanges)}  ${course.location}  ${course.teacher}`)
           .fontSize(12)
           .fontColor($r('app.color.drift_text_secondary'))
           .maxLines(1)

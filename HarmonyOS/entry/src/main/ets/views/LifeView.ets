@@ -1,7 +1,7 @@
 import { common, Want } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
-  createMockLifeData,
+  createEmptyLifeData,
   LifeOverviewData
 } from '../model/ScheduleModels';
 import { LiquidGlassModifier, LiquidGlassVariant } from '../components/LiquidGlassModifier';
@@ -77,7 +77,7 @@ struct LifeMetricCard {
 
 @Component
 export struct LifeView {
-  @Prop lifeData: LifeOverviewData = createMockLifeData();
+  @Prop lifeData: LifeOverviewData = createEmptyLifeData();
   @Prop topSafeHeight: number = 0;
   @Prop bottomInsetHeight: number = 104;
   @Prop liquidGlassEnabled: boolean = true;
@@ -212,7 +212,7 @@ export struct LifeView {
               .borderRadius(12)
               .backgroundColor($r('app.color.drift_accent_soft'))
           } else if (this.lifeData.isMock === true) {
-            Text('当前展示演示数据 · 登录校园账号后点击右上角同步真实水电与校园网')
+            Text('尚未同步水电与校园网 · 登录校园账号后点击右上角刷新')
               .fontSize(11.5)
               .fontColor($r('app.color.drift_text_secondary'))
               .width('100%')
@@ -307,45 +307,47 @@ export struct LifeView {
           }
           .width('100%')
 
-          // 流量与在线终端信息卡
-          Column() {
-            Row() {
-              Text('本月已用流量')
-                .fontSize(14)
-                .fontColor($r('app.color.drift_text_secondary'))
-              Blank()
-              Text(this.lifeData.network.usedFlowText !== undefined && this.lifeData.network.usedFlowText.length > 0
-                ? this.lifeData.network.usedFlowText
-                : `${this.lifeData.network.usedGb.toFixed(1)} GB`)
-                .fontSize(14.5)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.drift_text_primary'))
+          // 流量与在线终端信息卡（对齐 Android / iOS：校园网未开通套餐时隐藏在线终端与流量）
+          if (this.lifeData.isMock === true || this.lifeData.network.planName !== '未开通套餐') {
+            Column() {
+              Row() {
+                Text('本月已用流量')
+                  .fontSize(14)
+                  .fontColor($r('app.color.drift_text_secondary'))
+                Blank()
+                Text(this.lifeData.network.usedFlowText !== undefined && this.lifeData.network.usedFlowText.length > 0
+                  ? this.lifeData.network.usedFlowText
+                  : `${this.lifeData.network.usedGb.toFixed(1)} GB`)
+                  .fontSize(14.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('app.color.drift_text_primary'))
+              }
+              .width('100%')
+              .padding({ top: 14, bottom: 14 })
+
+              Divider()
+                .strokeWidth(0.5)
+                .color($r('app.color.drift_grid_line'))
+
+              Row() {
+                Text('当前在线终端')
+                  .fontSize(14)
+                  .fontColor($r('app.color.drift_text_secondary'))
+                Blank()
+                Text(`${this.lifeData.network.onlineDevices} / ${this.lifeData.network.maxOnlineDevices} 台`)
+                  .fontSize(14.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('app.color.drift_text_primary'))
+              }
+              .width('100%')
+              .padding({ top: 14, bottom: 14 })
             }
             .width('100%')
-            .padding({ top: 14, bottom: 14 })
-
-            Divider()
-              .strokeWidth(0.5)
-              .color($r('app.color.drift_grid_line'))
-
-            Row() {
-              Text('当前在线终端')
-                .fontSize(14)
-                .fontColor($r('app.color.drift_text_secondary'))
-              Blank()
-              Text(`${this.lifeData.network.onlineDevices} / ${this.lifeData.network.maxOnlineDevices} 台`)
-                .fontSize(14.5)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.drift_text_primary'))
-            }
-            .width('100%')
-            .padding({ top: 14, bottom: 14 })
+            .padding({ left: 16, right: 16 })
+            .borderRadius(18)
+            .backgroundColor($r('app.color.drift_surface_elevated'))
+            .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
           }
-          .width('100%')
-          .padding({ left: 16, right: 16 })
-          .borderRadius(18)
-          .backgroundColor($r('app.color.drift_surface_elevated'))
-          .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
 
           // 打开微信前往充值卡片按钮
           Button({ type: ButtonType.Normal }) {

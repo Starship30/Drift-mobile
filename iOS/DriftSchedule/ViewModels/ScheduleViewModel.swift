@@ -544,21 +544,84 @@ public final class ScheduleViewModel: ObservableObject {
 
     public func skipCourse(_ event: CourseEvent, scope: ScheduleOverrideScope, targetWeek: Int?) {
         if event.rule.isCustom, let oid = event.rule.overrideId {
-            _ = dataStore.removeOverride(id: oid)
-            reloadMergedSchedule()
-            showBanner("已删除自定义日程")
+            let existing = scheduleOverrides.first(where: { $0.id == oid })
+            let currentWeeks = (existing?.weeks?.isEmpty == false ? existing?.weeks : nil) ?? event.rule.weeks
+            let remaining: [Int]
+            switch scope {
+            case .singleWeek:
+                if let tw = targetWeek {
+                    remaining = currentWeeks.filter { $0 != tw }
+                } else {
+                    remaining = []
+                }
+            case .fromWeek:
+                if let tw = targetWeek {
+                    remaining = currentWeeks.filter { $0 < tw }
+                } else {
+                    remaining = []
+                }
+            case .allWeeks:
+                remaining = []
+            }
+
+            if remaining.isEmpty {
+                _ = dataStore.removeOverride(id: oid)
+                reloadMergedSchedule()
+                showBanner("已删除自定义日程")
+            } else if let existing = existing {
+                let updated = ScheduleOverride(
+                    id: existing.id,
+                    type: .custom,
+                    courseKey: existing.courseKey,
+                    scope: remaining.count == 1 ? .singleWeek : .allWeeks,
+                    targetWeek: remaining.count == 1 ? remaining.first : nil,
+                    name: existing.name,
+                    location: existing.location,
+                    teacher: existing.teacher,
+                    dayOfWeek: existing.dayOfWeek,
+                    startSection: existing.startSection,
+                    endSection: existing.endSection,
+                    weeks: remaining,
+                    colorIndex: existing.colorIndex
+                )
+                _ = dataStore.addOverride(updated)
+                reloadMergedSchedule()
+                if scope == .fromWeek, let tw = targetWeek {
+                    showBanner("已删除第 \(tw) 周及后续日程")
+                } else if let tw = targetWeek {
+                    showBanner("已删除第 \(tw) 周日程")
+                } else {
+                    showBanner("已更新自定义日程")
+                }
+            }
             return
         }
+
         let patch = ScheduleOverride(
             type: .skip,
             courseKey: event.rule.stableCourseKey,
             scope: scope,
-            targetWeek: scope == .singleWeek ? targetWeek : nil,
+            targetWeek: scope == .allWeeks ? nil : targetWeek,
             name: event.title
         )
         _ = dataStore.addOverride(patch)
         reloadMergedSchedule()
-        showBanner(scope == .singleWeek ? "已设置本周停课" : "已隐藏该课程")
+        switch scope {
+        case .singleWeek:
+            if let tw = targetWeek {
+                showBanner("已设置第 \(tw) 周停课")
+            } else {
+                showBanner("已设置本周停课")
+            }
+        case .fromWeek:
+            if let tw = targetWeek {
+                showBanner("已隐藏第 \(tw) 周及后续周次")
+            } else {
+                showBanner("已隐藏后续周次")
+            }
+        case .allWeeks:
+            showBanner("已隐藏整门课程")
+        }
     }
 
     public func addCustomCourse(

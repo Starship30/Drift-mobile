@@ -3,6 +3,10 @@ package com.drift.schedule.data
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 
 class ScheduleRepository(private val context: Context) {
 
@@ -107,12 +111,12 @@ class ScheduleRepository(private val context: Context) {
                 )
             }
         }
-        val demo = loadDemoSchedule()
+        val empty = loadEmptySchedule()
         val overrides = overrideRepo.load()
         val finalSched = applyPeriodsWithDefaultsAndCustom(
-            if (overrides.isNotEmpty()) ScheduleOverrideEngine.apply(overrides, demo.schedule) else demo.schedule
+            if (overrides.isNotEmpty()) ScheduleOverrideEngine.apply(overrides, empty.schedule) else empty.schedule
         )
-        return demo.copy(schedule = finalSched)
+        return empty.copy(schedule = finalSched)
     }
 
     fun exportMergedJson(): String {
@@ -160,16 +164,25 @@ class ScheduleRepository(private val context: Context) {
         partnerCacheFile.delete()
     }
 
-    fun loadDemoSchedule(): CachedSchedule {
-        val text = context.assets.open(DEFAULT_ASSET_NAME)
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-        val parsed = ScheduleParser.parseScheduleJson(text)
+    fun loadEmptySchedule(): CachedSchedule {
+        val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val mondayIso = monday.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val rawJson = """{"semesterCode":"","semesterStartDate":"$mondayIso","courses":[]}"""
+        val emptySchedule = applyPeriodsWithDefaultsAndCustom(
+            ParsedSchedule(
+                semesterStart = monday,
+                courses = emptyList(),
+                periods = DEFAULT_COLLEGE_PERIODS,
+                ranges = emptyList(),
+                lastSyncTimeMillis = 0L,
+                semesterCode = ""
+            )
+        )
         return CachedSchedule(
-            rawJson = text,
-            schedule = parsed,
-            rawOverrides = ScheduleParser.rawMember(text, "overrides"),
-            isDemo = true
+            rawJson = rawJson,
+            schedule = emptySchedule,
+            rawOverrides = null,
+            isDemo = false
         )
     }
 
@@ -267,6 +280,5 @@ class ScheduleRepository(private val context: Context) {
         private const val CACHE_FILE_NAME = "hsnu_schedule_cache.json"
         private const val PARTNER_CACHE_FILE_NAME = "partner_schedule.json"
         private const val CUSTOM_PERIODS_FILE_NAME = "custom_periods.json"
-        private const val DEFAULT_ASSET_NAME = "default_schedule.json"
     }
 }

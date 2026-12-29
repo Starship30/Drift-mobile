@@ -48,6 +48,31 @@ export interface CourseItem {
   studentCount?: number;
   credit?: number;
   note?: string;
+  isCustom?: boolean;
+}
+
+export interface CourseNoteEntry {
+  key: string;
+  note: string;
+}
+
+export interface ScheduleOverride {
+  id: string;
+  /** 'skip' | 'custom' | 'modify' */
+  type: string;
+  /** 课程名|原星期|原起始节 */
+  courseKey: string;
+  /** 'singleWeek' | 'fromWeek' | 'allWeeks' */
+  scope: string;
+  targetWeek: number;
+  name?: string;
+  location?: string;
+  teacher?: string;
+  dayOfWeek?: number;
+  startSection?: number;
+  endSection?: number;
+  weeks?: number[];
+  colorHex?: string;
 }
 
 export interface ExamItem {
@@ -250,531 +275,81 @@ export function pickCourseColor(courseName: string): string {
   return COURSE_PALETTE_HEX[idx];
 }
 
-function buildRange(start: number, end: number, step: number = 1): number[] {
-  const result: number[] = [];
-  for (let w = start; w <= end; w += step) {
-    result.push(w);
-  }
-  return result;
-}
-
-function formatOffsetDate(offsetDays: number): string {
+function getCurrentWeekMondayIso(): string {
   const now: Date = new Date();
-  const target: Date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
-  const year: string = `${target.getFullYear()}`;
-  const month: string = `${target.getMonth() + 1}`.padStart(2, '0');
-  const day: string = `${target.getDate()}`.padStart(2, '0');
+  const jsDay: number = now.getDay();
+  const diffToMonday: number = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday: Date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
+  const year: string = `${monday.getFullYear()}`;
+  const month: string = `${monday.getMonth() + 1}`.padStart(2, '0');
+  const day: string = `${monday.getDate()}`.padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
-export function createMockExams(): ExamItem[] {
-  const exams: ExamItem[] = [
-    {
-      id: 'exam-os-01',
-      courseCode: 'CS215',
-      courseName: '操作系统原理与实验',
-      date: formatOffsetDate(6),
-      timeRange: '09:00–11:00',
-      location: '理科楼 A105',
-      seatNumber: '座位 24',
-      examType: '期末考试',
-      remark: '允许携带无编程功能计算器',
-      finished: false
-    },
-    {
-      id: 'exam-net-02',
-      courseCode: 'CS208',
-      courseName: '计算机网络与协议',
-      date: formatOffsetDate(9),
-      timeRange: '14:30–16:30',
-      location: '东区教学楼 B204',
-      seatNumber: '座位 12',
-      examType: '期末考试',
-      finished: false
-    },
-    {
-      id: 'exam-prob-03',
-      courseCode: 'MATH204',
-      courseName: '概率论与数理统计',
-      date: formatOffsetDate(14),
-      timeRange: '09:00–11:00',
-      location: '中区阶梯教室 102',
-      seatNumber: '座位 38',
-      examType: '期末考试',
-      finished: false
-    },
-    {
-      id: 'exam-eng-05',
-      courseCode: 'ENG102',
-      courseName: '学术英语写作',
-      date: formatOffsetDate(-4),
-      timeRange: '10:00–11:30',
-      location: '外语楼 206',
-      seatNumber: '座位 12',
-      examType: '已结束',
-      finished: true
-    }
-  ];
-  return exams;
-}
-
-export function createMockGrades(): GradeItem[] {
-  const grades: GradeItem[] = [
-    {
-      id: 'grade-01',
-      courseCode: 'CS201',
-      courseName: '数据结构与算法',
-      term: '2025-2026-2',
-      credit: 4.0,
-      score: '95',
-      gpa: 4.0,
-      passed: true,
-      courseType: '专业必修'
-    },
-    {
-      id: 'grade-02',
-      courseCode: 'MATH201',
-      courseName: '离散数学',
-      term: '2025-2026-2',
-      credit: 3.5,
-      score: '91',
-      gpa: 3.9,
-      passed: true,
-      courseType: '专业必修'
-    },
-    {
-      id: 'grade-03',
-      courseCode: 'MATH102',
-      courseName: '高等数学 (下)',
-      term: '2025-2026-2',
-      credit: 5.0,
-      score: '88',
-      gpa: 3.7,
-      passed: true,
-      courseType: '公共基础'
-    },
-    {
-      id: 'grade-04',
-      courseCode: 'CS104',
-      courseName: '数字逻辑与电路',
-      term: '2025-2026-1',
-      credit: 3.0,
-      score: '92',
-      gpa: 3.9,
-      passed: true,
-      courseType: '专业必修'
-    },
-    {
-      id: 'grade-05',
-      courseCode: 'PHY101',
-      courseName: '大学物理 (上)',
-      term: '2025-2026-1',
-      credit: 3.5,
-      score: '84',
-      gpa: 3.4,
-      passed: true,
-      courseType: '公共基础'
-    },
-    {
-      id: 'grade-06',
-      courseCode: 'ART102',
-      courseName: '现代视觉传达导论',
-      term: '2025-2026-1',
-      credit: 2.0,
-      score: '96',
-      gpa: 4.0,
-      passed: true,
-      courseType: '通识选修'
-    }
-  ];
-  return grades;
-}
-
-/**
- * 内置示例课表数据（按 HAR 真实抓包作息时间与字段对齐）
- */
-export function createMockScheduleData(): ScheduleData {
-  const mockCourses: CourseItem[] = [
-    {
-      id: '200912-1-3',
-      name: '物理化学',
-      teacher: '谢焯州',
-      location: '文科楼608',
-      roomAddress: '南（一）区 文科楼 文科楼608',
-      dayOfWeek: 1,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17],
-      weekState: '1-5,7-12,14-17',
-      colorHex: '#007AFF',
-      courseCode: '022x10033',
-      lessonNo: '022x10033.01',
-      studentCount: 128,
-      credit: 3.5
-    },
-    {
-      id: '208076-2-3',
-      name: '大学体育3',
-      teacher: '魏泽军',
-      location: '山顶操场',
-      roomAddress: '中区 体育场地 山顶操场',
-      dayOfWeek: 2,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17],
-      weekState: '1-12,14-17',
-      colorHex: '#34C759',
-      courseCode: '122g10003',
-      lessonNo: '122g10003.77',
-      studentCount: 46,
-      credit: 1.0
-    },
-    {
-      id: '207007-2-6',
-      name: '习近平新时代中国特色社会主义思想概论',
-      teacher: '邱淑云',
-      location: '文科楼408',
-      roomAddress: '南（一）区 文科楼 文科楼408',
-      dayOfWeek: 2,
-      startSection: 6,
-      endSection: 7,
-      startTime: '14:00',
-      endTime: '15:40',
-      weeks: buildRange(1, 17),
-      weekState: '1-17',
-      colorHex: '#FF9500',
-      courseCode: '072g10042',
-      lessonNo: '072g10042.02',
-      studentCount: 94,
-      credit: 3.0
-    },
-    {
-      id: '200912-2-8',
-      name: '物理化学',
-      teacher: '谢焯州',
-      location: '南（三）区教学楼405',
-      roomAddress: '南（三）区教学楼405',
-      dayOfWeek: 2,
-      startSection: 8,
-      endSection: 9,
-      startTime: '16:00',
-      endTime: '17:40',
-      weeks: [2, 4, 8, 10, 12, 14],
-      weekState: '2-4双,8-14双',
-      colorHex: '#007AFF',
-      courseCode: '022x10033',
-      lessonNo: '022x10033.01',
-      studentCount: 128,
-      credit: 3.5
-    },
-    {
-      id: '200910-2-10',
-      name: '大学物理II',
-      teacher: '唐剑炬',
-      location: '文科楼608',
-      roomAddress: '南（一）区 文科楼 文科楼608',
-      dayOfWeek: 2,
-      startSection: 10,
-      endSection: 11,
-      startTime: '19:15',
-      endTime: '20:55',
-      weeks: buildRange(1, 16),
-      weekState: '1-16',
-      colorHex: '#5856D6',
-      courseCode: '012x10005',
-      lessonNo: '012x10005.01',
-      studentCount: 98,
-      credit: 3.0
-    },
-    {
-      id: '207296-3-3',
-      name: '大学英语A3',
-      teacher: '许美娟',
-      location: '文科楼104',
-      roomAddress: '南（一）区 文科楼 文科楼104',
-      dayOfWeek: 3,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: buildRange(1, 17),
-      weekState: '1-17',
-      colorHex: '#32ADE6',
-      courseCode: '152g10005',
-      lessonNo: '152g10005.48',
-      studentCount: 46,
-      credit: 2.0
-    },
-    {
-      id: '200914-3-8',
-      name: '环境地质学',
-      teacher: '蓝小龙',
-      location: '文科楼605',
-      roomAddress: '南（一）区 文科楼 文科楼605',
-      dayOfWeek: 3,
-      startSection: 8,
-      endSection: 9,
-      startTime: '16:00',
-      endTime: '17:40',
-      weeks: buildRange(1, 16),
-      weekState: '1-16',
-      colorHex: '#00C7BE',
-      courseCode: '022x10036',
-      lessonNo: '022x10036.01',
-      studentCount: 44,
-      credit: 2.5
-    },
-    {
-      id: 'eco-4-1',
-      name: '生态学',
-      teacher: '陈教授',
-      location: '理科楼204',
-      roomAddress: '中区 理科楼 理科楼204',
-      dayOfWeek: 4,
-      startSection: 1,
-      endSection: 2,
-      startTime: '07:50',
-      endTime: '09:30',
-      weeks: [2, 4, 6, 8, 10, 12, 14],
-      weekState: '2-14双',
-      colorHex: '#34C759',
-      courseCode: '022x10040',
-      studentCount: 52,
-      credit: 2.0
-    },
-    {
-      id: 'env-4-3',
-      name: '环境学',
-      teacher: '林教授',
-      location: '文科楼302',
-      roomAddress: '南（一）区 文科楼 文科楼302',
-      dayOfWeek: 4,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: buildRange(1, 16),
-      weekState: '1-16',
-      colorHex: '#AF52DE',
-      courseCode: '022x10041',
-      studentCount: 64,
-      credit: 2.5
-    },
-    {
-      id: 'astro-4-6',
-      name: '天文之旅：从太阳系到星空',
-      teacher: '赵老师',
-      location: '文科楼501',
-      roomAddress: '南（一）区 文科楼 文科楼501',
-      dayOfWeek: 4,
-      startSection: 6,
-      endSection: 7,
-      startTime: '14:00',
-      endTime: '15:40',
-      weeks: [11, 13, 14, 16],
-      weekState: '11-13单,14-16双',
-      colorHex: '#5856D6',
-      courseCode: 'GEN108',
-      studentCount: 110,
-      credit: 1.5
-    },
-    {
-      id: 'health-4-8',
-      name: '大学生性健康教育',
-      teacher: '周老师',
-      location: '文科楼208',
-      roomAddress: '南（一）区 文科楼 文科楼208',
-      dayOfWeek: 4,
-      startSection: 8,
-      endSection: 9,
-      startTime: '16:00',
-      endTime: '17:40',
-      weeks: buildRange(10, 17),
-      weekState: '10-17',
-      colorHex: '#FF2D55',
-      courseCode: 'GEN115',
-      studentCount: 90,
-      credit: 1.0
-    },
-    {
-      id: '202789-5-6',
-      name: '大学物理实验Ⅰ',
-      teacher: '陆明慧 / 张平 / 李卓凡',
-      location: '大学物理实验室',
-      roomAddress: '中区 理科楼 大学物理实验室',
-      dayOfWeek: 5,
-      startSection: 6,
-      endSection: 8,
-      startTime: '14:00',
-      endTime: '16:45',
-      weeks: [14],
-      weekState: '14',
-      colorHex: '#FF9500',
-      courseCode: '162x10021',
-      lessonNo: '162x10021.02',
-      studentCount: 100,
-      credit: 1.5,
-      note: '实验需提前 10 分钟签到'
-    }
-  ];
-
-  const mockSemester: SemesterConfig = {
-    semesterId: '261',
-    semesterCode: '2026-2027-1',
-    semesterName: '2026-2027-1',
-    startDate: '2026-09-07',
-    endDate: '2027-01-24',
+export function createEmptyScheduleData(): ScheduleData {
+  const mondayIso: string = getCurrentWeekMondayIso();
+  const emptySemester: SemesterConfig = {
+    semesterId: '',
+    semesterCode: '',
+    semesterName: '',
+    startDate: mondayIso,
+    endDate: mondayIso,
     totalWeeks: 20,
     sectionsPerDay: 12,
     sectionTimes: DEFAULT_SECTION_TIMES,
     sectionTimeRanges: DEFAULT_SECTION_TIME_RANGES
   };
-
-  const mockData: ScheduleData = {
+  const emptyData: ScheduleData = {
     version: 2,
-    updatedAt: Date.now(),
-    semester: mockSemester,
-    courses: mockCourses,
-    exams: createMockExams(),
-    grades: createMockGrades(),
-    isMock: true
-  };
-
-  return mockData;
-}
-
-/**
- * 内置搭子课表 Mock 数据
- */
-export function createMockPartnerScheduleData(): ScheduleData {
-  const partnerCourses: CourseItem[] = [
-    {
-      id: 'partner-01',
-      name: '宏观经济学',
-      teacher: '沈怀远',
-      location: '经管楼 203',
-      dayOfWeek: 1,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: buildRange(1, 20),
-      colorHex: '#FF9500',
-      credit: 3.0,
-      note: '搭子课表'
-    },
-    {
-      id: 'partner-02',
-      name: '金融工程导论',
-      teacher: '梁若水',
-      location: '经管楼 401',
-      dayOfWeek: 2,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: buildRange(1, 20),
-      colorHex: '#FF2D55',
-      credit: 3.0,
-      note: '搭子课表'
-    },
-    {
-      id: 'partner-03',
-      name: '现代交互与视觉设计',
-      teacher: '许然',
-      location: '艺术楼 203',
-      dayOfWeek: 4,
-      startSection: 3,
-      endSection: 4,
-      startTime: '09:50',
-      endTime: '11:30',
-      weeks: buildRange(1, 18),
-      colorHex: '#AF52DE',
-      credit: 2.0,
-      note: '同节有课'
-    },
-    {
-      id: 'partner-04',
-      name: '计量经济学',
-      teacher: '方维扬',
-      location: '东教 B305',
-      dayOfWeek: 5,
-      startSection: 6,
-      endSection: 7,
-      startTime: '14:00',
-      endTime: '15:40',
-      weeks: buildRange(1, 20),
-      colorHex: '#34C759',
-      credit: 3.5,
-      note: '搭子课表'
-    }
-  ];
-
-  const semester: SemesterConfig = {
-    semesterId: '261',
-    semesterCode: '2026-2027-1',
-    semesterName: '2026-2027-1',
-    startDate: '2026-09-07',
-    endDate: '2027-01-24',
-    totalWeeks: 20,
-    sectionsPerDay: 12,
-    sectionTimes: DEFAULT_SECTION_TIMES,
-    sectionTimeRanges: DEFAULT_SECTION_TIME_RANGES
-  };
-
-  const data: ScheduleData = {
-    version: 2,
-    updatedAt: Date.now(),
-    semester: semester,
-    courses: partnerCourses,
+    updatedAt: 0,
+    semester: emptySemester,
+    courses: [],
     exams: [],
     grades: [],
-    isMock: true
+    isMock: false
   };
-  return data;
+  return emptyData;
 }
 
-export function createMockLifeData(): LifeOverviewData {
-  const now: Date = new Date();
-  const timeStr: string = `${`${now.getHours()}`.padStart(2, '0')}:${`${now.getMinutes()}`.padStart(2, '0')}`;
+export function createEmptyPartnerScheduleData(): ScheduleData {
+  return createEmptyScheduleData();
+}
 
+export function createEmptyLifeData(): LifeOverviewData {
   const utility: DormUtilityInfo = {
-    dormName: '清风苑 3 栋 · 512',
-    lightRemainKwh: 84.6,
-    lightDailyAvg: 3.2,
-    lightEstimatedDays: 26,
-    acRemainKwh: 126.4,
-    acDailyAvg: 4.8,
-    acEstimatedDays: 26,
-    waterRemainTon: 4.2,
-    waterDailyAvg: 0.4,
-    waterEstimatedDays: 10,
-    lowBalanceWarning: true,
-    updatedAt: `更新于 ${timeStr}`
+    dormName: '',
+    lightRemainKwh: 0,
+    lightDailyAvg: 0,
+    lightEstimatedDays: 0,
+    acRemainKwh: 0,
+    acDailyAvg: 0,
+    acEstimatedDays: 0,
+    waterRemainTon: 0,
+    waterDailyAvg: 0,
+    waterEstimatedDays: 0,
+    hasLightMeter: false,
+    hasAcMeter: false,
+    hasWaterMeter: false,
+    lowBalanceWarning: false,
+    updatedAt: ''
   };
-
   const network: CampusNetworkInfo = {
-    isOnline: true,
-    account: '2024011892',
-    planName: '学生包月 300M',
-    expireDate: '12-30',
-    usedGb: 68.4,
-    usedFlowText: '68.4 GB',
-    planLimitGb: 100.0,
-    balance: 45.00,
-    onlineDevices: 2,
-    maxOnlineDevices: 3,
-    updatedAt: `更新于 ${timeStr}`
+    isOnline: false,
+    account: '',
+    planName: '未开通套餐',
+    expireDate: '--',
+    usedGb: 0,
+    usedFlowText: '0 GB',
+    planLimitGb: 0,
+    balance: 0,
+    onlineDevices: 0,
+    maxOnlineDevices: 0,
+    updatedAt: ''
   };
-
   const overview: LifeOverviewData = {
     utility: utility,
     network: network,
-    isMock: true
+    isMock: false
   };
   return overview;
 }
@@ -987,6 +562,109 @@ export function getCourseTimeRange(
     }
   }
   return `${startStr}–${endStr}`;
+}
+
+export function buildCourseKey(course: CourseItem): string {
+  return `${course.name}|${course.dayOfWeek}|${course.startSection}`;
+}
+
+export function getCourseNote(notes: CourseNoteEntry[], courseKey: string): string {
+  for (let i = 0; i < notes.length; i++) {
+    if (notes[i].key === courseKey) {
+      return notes[i].note;
+    }
+  }
+  return '';
+}
+
+export function applyOverridesAndNotesForWeek(
+  baseCourses: CourseItem[],
+  overrides: ScheduleOverride[],
+  notes: CourseNoteEntry[],
+  weekNum: number
+): CourseItem[] {
+  const result: CourseItem[] = [];
+  for (let i = 0; i < baseCourses.length; i++) {
+    const c: CourseItem = baseCourses[i];
+    if (!c.weeks.includes(weekNum)) {
+      continue;
+    }
+    const cKey: string = buildCourseKey(c);
+    let skipped: boolean = false;
+    for (let j = 0; j < overrides.length; j++) {
+      const ov: ScheduleOverride = overrides[j];
+      if (ov.type === 'skip' && ov.courseKey === cKey) {
+        if (
+          ov.scope === 'allWeeks' ||
+          (ov.scope === 'fromWeek' && weekNum >= ov.targetWeek) ||
+          (ov.scope === 'singleWeek' && ov.targetWeek === weekNum)
+        ) {
+          skipped = true;
+          break;
+        }
+      }
+    }
+    if (skipped) {
+      continue;
+    }
+    const savedNote: string = getCourseNote(notes, cKey);
+    const effectiveNote: string | undefined = savedNote.length > 0 ? savedNote : c.note;
+    const item: CourseItem = {
+      id: c.id,
+      name: c.name,
+      teacher: c.teacher,
+      location: c.location,
+      dayOfWeek: c.dayOfWeek,
+      startSection: c.startSection,
+      endSection: c.endSection,
+      startTime: c.startTime,
+      endTime: c.endTime,
+      weeks: c.weeks,
+      weekState: c.weekState,
+      colorHex: c.colorHex,
+      credit: c.credit,
+      courseCode: c.courseCode,
+      lessonNo: c.lessonNo,
+      roomAddress: c.roomAddress,
+      studentCount: c.studentCount,
+      note: effectiveNote,
+      isCustom: c.isCustom
+    };
+    result.push(item);
+  }
+
+  for (let i = 0; i < overrides.length; i++) {
+    const ov: ScheduleOverride = overrides[i];
+    if (ov.type !== 'custom') {
+      continue;
+    }
+    const activeInWeek: boolean = ov.scope === 'allWeeks'
+      ? (ov.weeks !== undefined && ov.weeks.length > 0 ? ov.weeks.includes(weekNum) : true)
+      : ov.targetWeek === weekNum;
+    if (!activeInWeek) {
+      continue;
+    }
+    const customName: string = (ov.name ?? '自定义日程').trim();
+    const customDay: number = ov.dayOfWeek !== undefined ? ov.dayOfWeek : 1;
+    const customStart: number = ov.startSection !== undefined ? ov.startSection : 1;
+    const customEnd: number = ov.endSection !== undefined ? ov.endSection : customStart;
+    const customCourse: CourseItem = {
+      id: ov.id,
+      name: customName,
+      teacher: (ov.teacher ?? '').trim(),
+      location: (ov.location ?? '').trim(),
+      dayOfWeek: customDay,
+      startSection: customStart,
+      endSection: customEnd,
+      weeks: ov.weeks !== undefined && ov.weeks.length > 0 ? ov.weeks : [ov.targetWeek],
+      colorHex: ov.colorHex !== undefined && ov.colorHex.length > 0 ? ov.colorHex : pickCourseColor(customName),
+      note: getCourseNote(notes, `${customName}|${customDay}|${customStart}`),
+      isCustom: true
+    };
+    result.push(customCourse);
+  }
+
+  return result;
 }
 
 export function getDayOfWeekLabel(dayOfWeek: number): string {

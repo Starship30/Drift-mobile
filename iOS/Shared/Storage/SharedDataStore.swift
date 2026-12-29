@@ -394,7 +394,7 @@ public final class SharedDataStore: @unchecked Sendable {
            let parsed = try? ScheduleParser.parseScheduleJson(raw) {
             base = applyManualSemesterOverrideIfNeeded(parsed)
         } else {
-            base = .sample
+            base = .empty
         }
         return applyEffectivePeriods(to: base)
     }
@@ -1035,7 +1035,7 @@ public final class SharedDataStore: @unchecked Sendable {
         if let loaded = loadJSON(ExamSnapshot.self, fileName: AppConstants.StorageFile.exams) {
             return loaded
         }
-        return fallbackToSample ? .sample : ExamSnapshot()
+        return ExamSnapshot()
     }
 
     public func upsertManualExam(_ exam: ExamItem) -> ExamSnapshot {

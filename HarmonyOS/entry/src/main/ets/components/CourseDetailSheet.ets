@@ -31,9 +31,21 @@ export struct CourseDetailSheet {
   };
   @Prop sectionTimes: SectionTime[] = [];
   @Prop sectionTimeRanges: SectionTimeRange[] = [];
+  @Prop currentWeek: number = 1;
+  @Prop isPartnerMode: boolean = false;
   @Prop liquidGlassEnabled: boolean = true;
   @Prop bottomSafeHeight: number = 28;
+  @State noteDraft: string = '';
+  @State isEditingNote: boolean = false;
+  @State showDeleteChoices: boolean = false;
+  onSaveNote: (course: CourseItem, noteText: string) => void = () => {};
+  onSkipCourse: (course: CourseItem, weekNum: number, scope: string) => void = () => {};
+  onDeleteCustomCourse: (courseId: string) => void = () => {};
   onClose: () => void = () => {};
+
+  aboutToAppear(): void {
+    this.noteDraft = this.course.note !== undefined ? this.course.note : '';
+  }
 
   @Builder
   private buildTelemetryRow(label: string, value: string, isLast: boolean) {
@@ -170,40 +182,181 @@ export struct CourseDetailSheet {
         new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.SHEET, 20)
       )
 
-      // 备注信息（如有）
-      if (this.course.note !== undefined && this.course.note.trim().length > 0) {
-        Column({ space: 6 }) {
-          Text('课程备注')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.drift_text_secondary'))
+      // 课程备注（支持原地编辑与保存，与教务同步隔离）
+      if (!this.isPartnerMode) {
+        Column({ space: 8 }) {
+          Row() {
+            Text('课程备注')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.drift_text_secondary'))
+            Blank()
+            Text(this.isEditingNote ? '保存' : (this.noteDraft.trim().length > 0 ? '编辑' : '+ 添加备注'))
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.drift_accent'))
+              .onClick(() => {
+                if (this.isEditingNote) {
+                  this.onSaveNote(this.course, this.noteDraft.trim());
+                  this.isEditingNote = false;
+                } else {
+                  this.isEditingNote = true;
+                }
+              })
+          }
+          .width('100%')
 
-          Text(this.course.note)
-            .fontSize(14)
-            .lineHeight(20)
-            .fontColor($r('app.color.drift_text_primary'))
+          if (this.isEditingNote) {
+            TextInput({ text: this.noteDraft, placeholder: '输入课程备注（如：带实验报告、教室变动）' })
+              .height(40)
+              .borderRadius(10)
+              .fontSize(13.5)
+              .fontColor($r('app.color.drift_text_primary'))
+              .placeholderColor($r('app.color.drift_text_tertiary'))
+              .backgroundColor($r('app.color.drift_page_bg'))
+              .onChange((val: string) => {
+                this.noteDraft = val;
+              })
+          } else if (this.noteDraft.trim().length > 0) {
+            Text(this.noteDraft.trim())
+              .fontSize(14)
+              .lineHeight(20)
+              .fontColor($r('app.color.drift_text_primary'))
+          } else {
+            Text('暂无备注，点击右上角添加（教务刷新时自动保留）')
+              .fontSize(12.5)
+              .fontColor($r('app.color.drift_text_tertiary'))
+          }
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
-        .padding(16)
+        .padding(14)
         .attributeModifier(
           new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.SHEET, 18)
         )
       }
 
-      // 底部关闭胶囊按钮
-      Button('完成', { type: ButtonType.Capsule })
+      // 删除 / 停课三选一确认面板
+      if (!this.isPartnerMode && this.showDeleteChoices) {
+        Column({ space: 0 }) {
+          if (!(this.course.isCustom === true || this.course.id.startsWith('custom_')) || this.course.weeks.length > 1) {
+            Column({ space: 2 }) {
+              Text(`仅删除第 ${this.currentWeek} 周（本周停课）`)
+                .fontSize(14.5)
+                .fontWeight(FontWeight.SemiBold)
+                .fontColor($r('app.color.drift_warning'))
+              Text('仅隐藏本周该节次，其他周次不受影响')
+                .fontSize(11.5)
+                .fontColor($r('app.color.drift_text_secondary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding({ top: 11, bottom: 11, left: 14, right: 14 })
+            .onClick(() => {
+              this.onSkipCourse(this.course, this.currentWeek, 'singleWeek');
+              this.onClose();
+            })
+
+            Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+
+            Column({ space: 2 }) {
+              Text(`从第 ${this.currentWeek} 周起不再显示`)
+                .fontSize(14.5)
+                .fontWeight(FontWeight.SemiBold)
+                .fontColor('#FFFF5E3A')
+              Text(`隐藏第 ${this.currentWeek} 周及后续所有周次，保留前面历史`)
+                .fontSize(11.5)
+                .fontColor($r('app.color.drift_text_secondary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding({ top: 11, bottom: 11, left: 14, right: 14 })
+            .onClick(() => {
+              this.onSkipCourse(this.course, this.currentWeek, 'fromWeek');
+              this.onClose();
+            })
+
+            Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+          }
+
+          Column({ space: 2 }) {
+            Text(
+              (this.course.isCustom === true || this.course.id.startsWith('custom_'))
+                ? '删除整条自建日程'
+                : '彻底隐藏整门课（全部周次）'
+            )
+              .fontSize(14.5)
+              .fontWeight(FontWeight.SemiBold)
+              .fontColor($r('app.color.drift_danger'))
+            Text(
+              (this.course.isCustom === true || this.course.id.startsWith('custom_'))
+                ? '移除该自定义日程的全部安排'
+                : '整个学期不再显示，教务同步不会恢复，可在设置中还原'
+            )
+              .fontSize(11.5)
+              .fontColor($r('app.color.drift_text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .padding({ top: 11, bottom: 11, left: 14, right: 14 })
+          .onClick(() => {
+            if (this.course.isCustom === true || this.course.id.startsWith('custom_')) {
+              this.onDeleteCustomCourse(this.course.id);
+            } else {
+              this.onSkipCourse(this.course, this.currentWeek, 'allWeeks');
+            }
+            this.onClose();
+          })
+        }
         .width('100%')
-        .height(44)
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.drift_text_primary'))
-        .attributeModifier(
-          new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.CAPSULE, 999)
-        )
-        .onClick(() => {
-          this.onClose();
-        })
+        .borderRadius(16)
+        .backgroundColor($r('app.color.drift_card_bg'))
+        .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+      }
+
+      // 底部操作按钮：删除/停课 + 完成
+      Row({ space: 10 }) {
+        if (!this.isPartnerMode) {
+          Button(
+            this.showDeleteChoices
+              ? '取消删除'
+              : ((this.course.isCustom === true || this.course.id.startsWith('custom_')) ? '删除日程' : '删除 / 停课'),
+            { type: ButtonType.Capsule }
+          )
+            .layoutWeight(1)
+            .height(44)
+            .fontSize(14.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.showDeleteChoices ? $r('app.color.drift_text_secondary') : $r('app.color.drift_danger'))
+            .backgroundColor($r('app.color.drift_card_bg'))
+            .onClick(() => {
+              if ((this.course.isCustom === true || this.course.id.startsWith('custom_')) && this.course.weeks.length <= 1) {
+                this.onDeleteCustomCourse(this.course.id);
+                this.onClose();
+              } else {
+                this.showDeleteChoices = !this.showDeleteChoices;
+              }
+            })
+        }
+
+        Button('完成', { type: ButtonType.Capsule })
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.drift_text_primary'))
+          .attributeModifier(
+            new LiquidGlassModifier(this.liquidGlassEnabled, LiquidGlassVariant.CAPSULE, 999)
+          )
+          .onClick(() => {
+            if (this.isEditingNote) {
+              this.onSaveNote(this.course, this.noteDraft.trim());
+              this.isEditingNote = false;
+            }
+            this.onClose();
+          })
+      }
+      .width('100%')
     }
     .width('100%')
     .padding({

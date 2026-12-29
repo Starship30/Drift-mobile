@@ -245,60 +245,20 @@ public struct ParsedSchedule: Codable {
             .sorted { $0.start < $1.start }
     }
 
-    public static var sample: ParsedSchedule {
+    public static var empty: ParsedSchedule {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let weekday = cal.component(.weekday, from: today)
         let isoWeekday = weekday == 1 ? 7 : weekday - 1
         let monday = cal.date(byAdding: .day, value: -(isoWeekday - 1), to: today) ?? today
 
-        let periods: [Int: PeriodTime] = [
-            1: PeriodTime(number: 1, startMinutes: 8 * 60, endMinutes: 8 * 60 + 45),
-            2: PeriodTime(number: 2, startMinutes: 8 * 60 + 55, endMinutes: 9 * 60 + 40),
-            3: PeriodTime(number: 3, startMinutes: 10 * 60, endMinutes: 10 * 60 + 45),
-            4: PeriodTime(number: 4, startMinutes: 10 * 60 + 55, endMinutes: 11 * 60 + 40),
-            5: PeriodTime(number: 5, startMinutes: 14 * 60 + 30, endMinutes: 15 * 60 + 15),
-            6: PeriodTime(number: 6, startMinutes: 15 * 60 + 25, endMinutes: 16 * 60 + 10)
-        ]
-
-        let weeks = Array(1...18)
-        let courses: [CourseRule] = [
-            CourseRule(
-                title: "高等数学 A",
-                room: "教学楼 B-204",
-                teacher: "陈教授",
-                startSection: 1,
-                endSection: 2,
-                weekday: isoWeekday,
-                weeks: weeks
-            ),
-            CourseRule(
-                title: "数据结构与算法",
-                room: "实验楼 308",
-                teacher: "林老师",
-                startSection: 3,
-                endSection: 4,
-                weekday: isoWeekday,
-                weeks: weeks
-            ),
-            CourseRule(
-                title: "移动应用开发",
-                room: "信息楼 502",
-                teacher: "周老师",
-                startSection: 5,
-                endSection: 6,
-                weekday: isoWeekday,
-                weeks: weeks
-            )
-        ]
-
         return ParsedSchedule(
             semesterStart: monday,
-            courses: courses,
-            periods: periods,
+            courses: [],
+            periods: PeriodTime.defaultCollegePeriods,
             ranges: [],
-            lastSyncTimeMillis: Int64(Date().timeIntervalSince1970 * 1000),
-            semesterCode: "2026-2027-1"
+            lastSyncTimeMillis: 0,
+            semesterCode: ""
         )
     }
 }

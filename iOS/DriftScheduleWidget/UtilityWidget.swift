@@ -18,17 +18,7 @@ struct UtilityWidgetEntry: TimelineEntry {
     static func previewPlaceholder(now: Date = Date()) -> UtilityWidgetEntry {
         UtilityWidgetEntry(
             date: now,
-            utility: UtilitySnapshot(
-                roomLabel: "南二 · 720",
-                meters: [
-                    UtilityMeter(areaName: "南二", roomId: "1", eqptId: "e1", categoryName: "照明插座", shortLabel: "照明插座", eqptName: "照明插座", surplus: 42.5, surplusText: "42.50", unit: "度", isWater: false),
-                    UtilityMeter(areaName: "南二", roomId: "2", eqptId: "e2", categoryName: "空调电费", shortLabel: "空调电费", eqptName: "空调电费", surplus: 28.0, surplusText: "28.00", unit: "度", isWater: false),
-                    UtilityMeter(areaName: "南二", roomId: "1", eqptId: "w1", categoryName: "生活用水", shortLabel: "生活用水", eqptName: "生活用水", surplus: 6.8, surplusText: "6.80", unit: "吨", isWater: true)
-                ],
-                netFee: nil,
-                availableRooms: [],
-                updatedAtMillis: Int64(now.timeIntervalSince1970 * 1000)
-            ),
+            utility: nil,
             electricThreshold: 10.0,
             waterThreshold: 3.0,
             backgroundImage: nil,

@@ -1,7 +1,5 @@
 import {
   calculateGpaSummary,
-  createMockExams,
-  createMockGrades,
   ExamItem,
   getExamDaysRemaining,
   GpaSummary,
@@ -12,14 +10,14 @@ import { LiquidGlassModifier, LiquidGlassVariant } from '../components/LiquidGla
 
 @Component
 export struct ExamsView {
-  @Prop exams: ExamItem[] = createMockExams();
-  @Prop grades: GradeItem[] = createMockGrades();
+  @Prop exams: ExamItem[] = [];
+  @Prop grades: GradeItem[] = [];
   @Prop topSafeHeight: number = 0;
   @Prop bottomInsetHeight: number = 104;
   @Prop liquidGlassEnabled: boolean = true;
   @Prop isSyncing: boolean = false;
   @Prop syncTip: string = '';
-  @Prop isMockData: boolean = true;
+  @Prop isMockData: boolean = false;
 
   @State activeSubTab: number = 0; // 0 = 考试倒计时, 1 = 成绩与 GPA
   @State selectedTerm: string = ''; // '' = 全部学期
@@ -521,7 +519,7 @@ export struct ExamsView {
               .borderRadius(12)
               .backgroundColor($r('app.color.drift_accent_soft'))
           } else if (this.isMockData) {
-            Text('当前展示演示数据 · 登录校园账号后点击右上角同步真实考试与成绩')
+            Text('尚未同步学业数据 · 登录校园账号后点击右上角刷新')
               .fontSize(11.5)
               .fontColor($r('app.color.drift_text_secondary'))
               .width('100%')

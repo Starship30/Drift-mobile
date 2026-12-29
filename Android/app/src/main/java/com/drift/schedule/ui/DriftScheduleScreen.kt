@@ -29,6 +29,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
@@ -156,12 +157,15 @@ import com.drift.schedule.ui.theme.CourseColorTheme
 import com.drift.schedule.ui.theme.CoursePalette
 import com.drift.schedule.ui.theme.FloatingGlassBar
 import com.drift.schedule.ui.theme.LiquidGlassDropletOverlay
+import com.drift.schedule.ui.theme.LiquidGlassMenuItem
+import com.drift.schedule.ui.theme.LiquidGlassPopoverMenu
 import com.drift.schedule.ui.theme.IosCircleIconButton
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.IosPillTextField
 import com.drift.schedule.ui.theme.LiquidGlassSupport
 import com.drift.schedule.ui.theme.LocalGlassPalette
 import com.drift.schedule.ui.theme.iosCardSurface
+import com.drift.schedule.ui.theme.iosGlassPebbleSurface
 import com.drift.schedule.ui.theme.lerpFloat
 import com.drift.schedule.ui.theme.rememberLiquidGlassDropletPhysics
 import java.time.DayOfWeek
@@ -218,10 +222,13 @@ fun DriftScheduleScreen(
         }
     }
 
-    // Shared backdrop layer for the docked iOS Tab Bar real-time blur
+    // Shared backdrop layer for the docked iOS Tab Bar & Morphing Liquid Glass Popover Menu
     val tabBackdropLayer = rememberGraphicsLayer()
     var tabBackdropRootOffset by remember { mutableStateOf(Offset.Zero) }
     var tabBarHeightPx by remember { mutableIntStateOf(0) }
+    var showPartnerMenu by remember { mutableStateOf(false) }
+    var partnerMenuAnchorTopRight by remember { mutableStateOf(Offset.Zero) }
+    val partnerMenuMorph = remember { Animatable(0f) }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomBarInsetDp = with(density) {
@@ -415,6 +422,11 @@ fun DriftScheduleScreen(
                             state = state,
                             viewModel = viewModel,
                             bottomContentPadding = bottomBarInsetDp,
+                            partnerMenuMorphProvider = { partnerMenuMorph.value },
+                            onPartnerAnchorPositioned = { topRightInRoot ->
+                                partnerMenuAnchorTopRight = topRightInRoot
+                            },
+                            onOpenPartnerMenu = { showPartnerMenu = true },
                             onOpenAccountSettings = { currentTab = DriftTab.SETTINGS },
                             onOpenPartnerSettings = {
                                 settingsOpenPartnerNonce = System.nanoTime()
@@ -496,12 +508,15 @@ fun DriftScheduleScreen(
                             barRootOffset = coords.positionInRoot()
                         }
                         .graphicsLayer {
+                            val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
                             val shift = physics.overscrollPx.value * 0.14f
                             translationX = shift
                             val edgeRatio = if (physics.maxOverscrollPx > 0f) {
                                 (abs(physics.overscrollPx.value) / physics.maxOverscrollPx).coerceIn(0f, 1f)
                             } else 0f
-                            scaleX = 1f + edgeRatio * 0.008f
+                            // Whole bottom capsule bar smoothly magnifies & lifts on press/drag (matching iOS 26 Clock & App Store)
+                            scaleX = lerpFloat(1f, 1.032f, m) + edgeRatio * 0.008f
+                            scaleY = lerpFloat(1f, 1.055f, m)
                         }
                 ) {
                     val tabCount = tabs.size
@@ -627,9 +642,30 @@ fun DriftScheduleScreen(
                                 }
                             }
                     ) {
-                        // Composite Bar Surface + Resting Pill + Unselected & Active Tabs
-                        // (Recorded into `barCompositeLayer` ONLY while droplet is active; subscribes directly to
-                        //  animated state so every single drag frame updates live with zero stale lag!)
+                        // Layer A: Outer 62dp Frosted Liquid Glass Capsule Backdrop
+                        // (Light 4.5dp frost + 1.07x magnification + 38dp edge refraction + 4.2dp dispersion)
+                        FloatingGlassBar(
+                            backdropLayer = tabBackdropLayer,
+                            backdropRootOffset = tabBackdropRootOffset,
+                            liquidGlassEnabled = state.liquidGlassEnabled,
+                            cornerRadius = 31.dp,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxSize()
+                        ) {}
+
+                        // Layer B: Sharp Foreground (thin bar hairline + resting pill + unselected & active Tabs)
+                        // Recorded into `barCompositeLayer` WITHOUT the outer bar's blur so the crystal droplet
+                        // looks straight through to the SHARP live page backdrop + bent bar border + vivid RGB prism!
+                        val dropletBarTint = if (palette.isDark) {
+                            Color(0xFF1C1C20).copy(alpha = 0.16f)
+                        } else {
+                            Color.White.copy(alpha = 0.14f)
+                        }
+                        val dropletBarRim = if (palette.isDark) {
+                            Color.White.copy(alpha = 0.28f)
+                        } else {
+                            Color.Black.copy(alpha = 0.13f)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -639,22 +675,21 @@ fun DriftScheduleScreen(
                                             physics.morph.value + physics.jellyStretch.value
                                         if (frameTick.isNaN()) return@drawWithContent
                                         barCompositeLayer.record {
+                                            // Faint tint + crisp capsule rim inside droplet so outer bar edge visibly bends!
+                                            val h = size.height
+                                            val cr = CornerRadius(h * 0.5f, h * 0.5f)
+                                            drawRoundRect(color = dropletBarTint, cornerRadius = cr)
+                                            drawRoundRect(
+                                                color = dropletBarRim,
+                                                cornerRadius = cr,
+                                                style = Stroke(width = 0.9.dp.toPx())
+                                            )
                                             this@drawWithContent.drawContent()
                                         }
                                     }
                                     this@drawWithContent.drawContent()
                                 }
                         ) {
-                            // Outer 62dp Frosted Liquid Glass Capsule Backdrop (clips only itself, NOT the droplet!)
-                            FloatingGlassBar(
-                                backdropLayer = tabBackdropLayer,
-                                backdropRootOffset = tabBackdropRootOffset,
-                                liquidGlassEnabled = state.liquidGlassEnabled,
-                                cornerRadius = 31.dp,
-                                shape = CircleShape,
-                                modifier = Modifier.fillMaxSize()
-                            ) {}
-
                             // Resting flat soft-gray pill (matches iOS 26 idle state; fades out as crystal droplet inflates)
                             Box(
                                 modifier = Modifier
@@ -800,16 +835,83 @@ fun DriftScheduleScreen(
                                 },
                                 pageBackdropRootOffsetProvider = { tabBackdropRootOffset },
                                 surroundingColor = palette.background,
-                                refractionHeightDp = 16.dp,
-                                refractionAmountDp = 28.dp,
-                                dispersionDp = 4.8.dp,
-                                centerMagnify = 1.065f
+                                refractionHeightDp = 20.dp,
+                                refractionAmountDp = 40.dp,
+                                dispersionDp = 6.8.dp,
+                                centerMagnify = 1.12f
                             )
                         }
                     }
                 }
             }
             }
+
+            // iOS 26 Photos-style Morphing Liquid Glass Popover Menu (replaces Material DropdownMenu)
+            val partnerMenuItems = remember(
+                state.hasPartnerSchedule,
+                state.scheduleViewMode,
+                state.partnerNickname
+            ) {
+                buildList {
+                    if (state.hasPartnerSchedule) {
+                        add(
+                            LiquidGlassMenuItem(
+                                label = "仅看自己",
+                                icon = IosIcons.Person,
+                                selected = state.scheduleViewMode == "self",
+                                onClick = { viewModel.setScheduleViewMode("self") }
+                            )
+                        )
+                        add(
+                            LiquidGlassMenuItem(
+                                label = "双人叠加",
+                                icon = IosIcons.People,
+                                selected = state.scheduleViewMode == "overlay",
+                                onClick = { viewModel.setScheduleViewMode("overlay") }
+                            )
+                        )
+                        add(
+                            LiquidGlassMenuItem(
+                                label = "仅看对方（${state.partnerNickname}）",
+                                icon = IosIcons.Eye,
+                                selected = state.scheduleViewMode == "partner",
+                                dividerAfter = true,
+                                onClick = { viewModel.setScheduleViewMode("partner") }
+                            )
+                        )
+                    }
+                    add(
+                        LiquidGlassMenuItem(
+                            label = "搭子课表绑定与同步设置",
+                            icon = IosIcons.People,
+                            dividerAfter = true,
+                            onClick = {
+                                settingsOpenPartnerNonce = System.nanoTime()
+                                currentTab = DriftTab.SETTINGS
+                            }
+                        )
+                    )
+                    add(
+                        LiquidGlassMenuItem(
+                            label = "账号与全部设置",
+                            icon = IosIcons.Gear,
+                            isSecondary = true,
+                            onClick = { currentTab = DriftTab.SETTINGS }
+                        )
+                    )
+                }
+            }
+            LiquidGlassPopoverMenu(
+                expanded = showPartnerMenu && currentTab == DriftTab.SCHEDULE,
+                onDismiss = { showPartnerMenu = false },
+                items = partnerMenuItems,
+                anchorTopRightInRoot = partnerMenuAnchorTopRight,
+                backdropLayer = tabBackdropLayer,
+                backdropRootOffset = tabBackdropRootOffset,
+                liquidGlassEnabled = state.liquidGlassEnabled,
+                morphAnim = partnerMenuMorph,
+                menuWidth = 244.dp
+            )
 
             // iOS-style Top Floating Pill Toast (replaces Android Material black bottom Snackbar)
             AnimatedVisibility(
@@ -868,15 +970,20 @@ private fun ScheduleMainPage(
     state: ScheduleUiState,
     viewModel: ScheduleViewModel,
     bottomContentPadding: Dp,
+    partnerMenuMorphProvider: () -> Float = { 0f },
+    onPartnerAnchorPositioned: (Offset) -> Unit = {},
+    onOpenPartnerMenu: () -> Unit = {},
     onOpenAccountSettings: () -> Unit,
     onOpenPartnerSettings: () -> Unit = onOpenAccountSettings
 ) {
     val palette = LocalGlassPalette.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
     var editingNoteEvent by remember { mutableStateOf<CourseEvent?>(null) }
+    var deletingCourseTarget by remember { mutableStateOf<Pair<CourseEvent, Int>?>(null) }
     var longPressedEvent by remember { mutableStateOf<CourseEvent?>(null) }
     var editingOverrideEvent by remember { mutableStateOf<CourseEvent?>(null) }
     var editingFocusReschedule by remember { mutableStateOf(false) }
@@ -884,8 +991,8 @@ private fun ScheduleMainPage(
     var pendingDragMove by remember { mutableStateOf<PendingDragReschedule?>(null) }
     var isDraggingCourse by remember { mutableStateOf(false) }
     var showWeekJumpDialog by remember { mutableStateOf(false) }
-    var showPartnerMenu by remember { mutableStateOf(false) }
     var isPeekingPartner by remember { mutableStateOf(false) }
+    var isPartnerBtnPressed by remember { mutableStateOf(false) }
 
     val now = remember(state.selectedDate, state.cached) { LocalDateTime.now() }
     val today = now.toLocalDate()
@@ -1017,17 +1124,33 @@ private fun ScheduleMainPage(
                                 onClick = { viewModel.syncNow() }
                             )
                         }
-                        // Right-most circular button: zero extra buttons, reuses Person slot for partner mode + hold-to-peek
+                        // Right-most circular Liquid Glass Pebble button: reuses Person slot for partner mode + hold-to-peek
                         Box {
-                            val circleBg = if (palette.isDark) Color(0x26FFFFFF) else Color(0x12000000)
                             val showPartnerAvatar = state.hasPartnerSchedule && (isPeekingPartner || state.scheduleViewMode != "self")
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .onGloballyPositioned { coords ->
+                                        val pos = coords.positionInRoot()
+                                        // Top-right corner of the 36dp circle inside the 48dp touch target
+                                        val insetPx = (coords.size.width - with(density) { 36.dp.toPx() }) * 0.5f
+                                        onPartnerAnchorPositioned(
+                                            Offset(
+                                                x = pos.x + coords.size.width - insetPx,
+                                                y = pos.y + insetPx
+                                            )
+                                        )
+                                    }
+                                    .graphicsLayer {
+                                        // Seamlessly blends into the morphing Liquid Glass popover droplet when opened
+                                        val m = partnerMenuMorphProvider().coerceIn(0f, 1f)
+                                        alpha = (1f - m * 1.45f).coerceIn(0f, 1f)
+                                    }
                                     .clip(CircleShape)
                                     .pointerInput(state.hasPartnerSchedule) {
                                         detectTapGestures(
                                             onPress = {
+                                                isPartnerBtnPressed = true
                                                 var peekTriggered = false
                                                 val peekJob = if (state.hasPartnerSchedule) {
                                                     coroutineScope.launch {
@@ -1039,10 +1162,11 @@ private fun ScheduleMainPage(
                                                 } else null
                                                 val released = tryAwaitRelease()
                                                 peekJob?.cancel()
+                                                isPartnerBtnPressed = false
                                                 if (peekTriggered) {
                                                     isPeekingPartner = false
                                                 } else if (released) {
-                                                    showPartnerMenu = true
+                                                    onOpenPartnerMenu()
                                                 }
                                             }
                                         )
@@ -1052,8 +1176,12 @@ private fun ScheduleMainPage(
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(if (showPartnerAvatar) partnerTeal else circleBg),
+                                        .iosGlassPebbleSurface(
+                                            liquidGlassEnabled = state.liquidGlassEnabled,
+                                            shape = CircleShape,
+                                            isPressed = isPartnerBtnPressed,
+                                            accentFill = if (showPartnerAvatar) partnerTeal else null
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (showPartnerAvatar) {
@@ -1083,63 +1211,6 @@ private fun ScheduleMainPage(
                                             .border(1.5.dp, headerSurface, CircleShape)
                                     )
                                 }
-                            }
-
-                            DropdownMenu(
-                                expanded = showPartnerMenu,
-                                onDismissRequest = { showPartnerMenu = false },
-                                containerColor = palette.solidCard
-                            ) {
-                                if (state.hasPartnerSchedule) {
-                                    listOf(
-                                        "self" to "仅看自己",
-                                        "overlay" to "双人叠加",
-                                        "partner" to "仅看对方（${state.partnerNickname}）"
-                                    ).forEach { (modeKey, label) ->
-                                        val selected = state.scheduleViewMode == modeKey
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = if (selected) "✓  $label" else label,
-                                                    color = if (selected) palette.accent else palette.textPrimary,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    fontSize = 14.sp
-                                                )
-                                            },
-                                            onClick = {
-                                                showPartnerMenu = false
-                                                viewModel.setScheduleViewMode(modeKey)
-                                            }
-                                        )
-                                    }
-                                    HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "搭子课表绑定与同步设置",
-                                            color = palette.textPrimary,
-                                            fontSize = 14.sp
-                                        )
-                                    },
-                                    onClick = {
-                                        showPartnerMenu = false
-                                        onOpenPartnerSettings()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "账号与全部设置",
-                                            color = palette.textSecondary,
-                                            fontSize = 14.sp
-                                        )
-                                    },
-                                    onClick = {
-                                        showPartnerMenu = false
-                                        onOpenAccountSettings()
-                                    }
-                                )
                             }
                         }
                     }
@@ -1235,15 +1306,25 @@ private fun ScheduleMainPage(
                         }
                     }
 
-                    // Symmetrical < > circular buttons
-                    val navCircleBg = if (palette.isDark) Color(0x22FFFFFF) else Color(0x0F000000)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Symmetrical < > Liquid Glass Pebble circular buttons
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val prevInteraction = remember { MutableInteractionSource() }
+                        val prevPressed by prevInteraction.collectIsPressedAsState()
+                        val nextInteraction = remember { MutableInteractionSource() }
+                        val nextPressed by nextInteraction.collectIsPressedAsState()
+
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .clip(CircleShape)
-                                .background(navCircleBg)
-                                .clickable { viewModel.shiftWeek(-1) },
+                                .iosGlassPebbleSurface(
+                                    liquidGlassEnabled = state.liquidGlassEnabled,
+                                    shape = CircleShape,
+                                    isPressed = prevPressed
+                                )
+                                .clickable(
+                                    interactionSource = prevInteraction,
+                                    indication = null
+                                ) { viewModel.shiftWeek(-1) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1256,9 +1337,15 @@ private fun ScheduleMainPage(
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .clip(CircleShape)
-                                .background(navCircleBg)
-                                .clickable { viewModel.shiftWeek(1) },
+                                .iosGlassPebbleSurface(
+                                    liquidGlassEnabled = state.liquidGlassEnabled,
+                                    shape = CircleShape,
+                                    isPressed = nextPressed
+                                )
+                                .clickable(
+                                    interactionSource = nextInteraction,
+                                    indication = null
+                                ) { viewModel.shiftWeek(1) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1621,9 +1708,55 @@ private fun ScheduleMainPage(
         )
     }
 
+    fun handleCourseSkip(event: CourseEvent, targetWeek: Int, scope: ScheduleOverrideScope) {
+        if (event.rule.isCustom && event.rule.overrideId != null) {
+            val existing = state.overrides.firstOrNull { it.id == event.rule.overrideId }
+            val currentWeeks = existing?.weeks?.takeIf { it.isNotEmpty() } ?: event.rule.weeks
+            val remaining = when (scope) {
+                ScheduleOverrideScope.SINGLE_WEEK -> currentWeeks.filter { it != targetWeek }
+                ScheduleOverrideScope.FROM_WEEK -> currentWeeks.filter { it < targetWeek }
+                ScheduleOverrideScope.ALL_WEEKS -> emptyList()
+            }
+            if (remaining.isEmpty()) {
+                viewModel.removeOverride(event.rule.overrideId)
+            } else if (existing != null) {
+                viewModel.addOrUpdateOverride(
+                    existing.copy(
+                        scope = if (remaining.size == 1) ScheduleOverrideScope.SINGLE_WEEK.raw else ScheduleOverrideScope.ALL_WEEKS.raw,
+                        targetWeek = if (remaining.size == 1) remaining.first() else null,
+                        weeks = remaining
+                    ),
+                    toast = when (scope) {
+                        ScheduleOverrideScope.SINGLE_WEEK -> "已删除「${event.title}」第 $targetWeek 周日程"
+                        ScheduleOverrideScope.FROM_WEEK -> "已删除「${event.title}」第 $targetWeek 周及后续日程"
+                        ScheduleOverrideScope.ALL_WEEKS -> "已删除自建日程「${event.title}」"
+                    }
+                )
+            }
+            return
+        }
+
+        val toast = when (scope) {
+            ScheduleOverrideScope.SINGLE_WEEK -> "已将「${event.title}」第 $targetWeek 周设为停课"
+            ScheduleOverrideScope.FROM_WEEK -> "已隐藏「${event.title}」第 $targetWeek 周及后续周次"
+            ScheduleOverrideScope.ALL_WEEKS -> "已隐藏整门课程「${event.title}」"
+        }
+        viewModel.addOrUpdateOverride(
+            ScheduleOverride(
+                type = ScheduleOverrideType.SKIP.raw,
+                courseKey = event.rule.stableCourseKey,
+                scope = scope.raw,
+                targetWeek = if (scope == ScheduleOverrideScope.ALL_WEEKS) null else targetWeek,
+                name = event.title
+            ),
+            toast = toast
+        )
+    }
+
     // Course Note Editor ModalBottomSheet (Tap)
     val noteEvent = editingNoteEvent
     if (noteEvent != null) {
+        val noteEventWeek = ownSchedule.weekNumberAt(noteEvent.start.toLocalDate()).coerceIn(1, 30)
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { editingNoteEvent = null },
@@ -1632,6 +1765,7 @@ private fun ScheduleMainPage(
         ) {
             CourseNoteSheetContent(
                 event = noteEvent,
+                eventWeek = noteEventWeek,
                 notes = state.notes,
                 onSave = { scope, text ->
                     viewModel.saveCourseNote(noteEvent, scope, text)
@@ -1641,6 +1775,12 @@ private fun ScheduleMainPage(
                     viewModel.deleteCourseNote(noteEvent, scope)
                     editingNoteEvent = null
                 },
+                onRequestDeleteCourse = if (!showingPartnerFull) {
+                    {
+                        editingNoteEvent = null
+                        deletingCourseTarget = noteEvent to noteEventWeek
+                    }
+                } else null,
                 onRestoreDefault = if (noteEvent.rule.isLocallyModified) {
                     {
                         if (noteEvent.rule.isCustom && noteEvent.rule.overrideId != null) {
@@ -1655,12 +1795,27 @@ private fun ScheduleMainPage(
         }
     }
 
+    // Course Delete / Skip 3-Choice Action Sheet
+    val delTarget = deletingCourseTarget
+    if (delTarget != null) {
+        val (delEvent, delWeek) = delTarget
+        CourseDeleteActionSheet(
+            event = delEvent,
+            targetWeek = delWeek,
+            onDismiss = { deletingCourseTarget = null },
+            onSkipThisWeek = { handleCourseSkip(delEvent, delWeek, ScheduleOverrideScope.SINGLE_WEEK) },
+            onSkipFromWeek = { handleCourseSkip(delEvent, delWeek, ScheduleOverrideScope.FROM_WEEK) },
+            onHideAllWeeks = { handleCourseSkip(delEvent, delWeek, ScheduleOverrideScope.ALL_WEEKS) }
+        )
+    }
+
     // Day View Long-Press Action Sheet
     val lpEvent = longPressedEvent
     if (lpEvent != null) {
+        val lpWeek = ownSchedule.weekNumberAt(lpEvent.start.toLocalDate()).coerceIn(1, 30)
         CourseLongPressActionSheet(
             event = lpEvent,
-            currentWeek = selectedWeek,
+            currentWeek = lpWeek,
             onDismiss = { longPressedEvent = null },
             onEditDetails = {
                 editingFocusReschedule = false
@@ -1689,33 +1844,9 @@ private fun ScheduleMainPage(
                 editingFocusReschedule = true
                 editingOverrideEvent = lpEvent
             },
-            onSkipThisWeek = {
-                viewModel.addOrUpdateOverride(
-                    ScheduleOverride(
-                        type = ScheduleOverrideType.SKIP.raw,
-                        courseKey = lpEvent.rule.stableCourseKey,
-                        scope = ScheduleOverrideScope.SINGLE_WEEK.raw,
-                        targetWeek = selectedWeek,
-                        name = lpEvent.title
-                    ),
-                    toast = "已将「${lpEvent.title}」第 $selectedWeek 周设为停课"
-                )
-            },
-            onHideAllWeeks = {
-                if (lpEvent.rule.isCustom && lpEvent.rule.overrideId != null) {
-                    viewModel.removeOverride(lpEvent.rule.overrideId)
-                } else {
-                    viewModel.addOrUpdateOverride(
-                        ScheduleOverride(
-                            type = ScheduleOverrideType.SKIP.raw,
-                            courseKey = lpEvent.rule.stableCourseKey,
-                            scope = ScheduleOverrideScope.ALL_WEEKS.raw,
-                            name = lpEvent.title
-                        ),
-                        toast = "已隐藏整门课程「${lpEvent.title}」"
-                    )
-                }
-            },
+            onSkipThisWeek = { handleCourseSkip(lpEvent, lpWeek, ScheduleOverrideScope.SINGLE_WEEK) },
+            onSkipFromWeek = { handleCourseSkip(lpEvent, lpWeek, ScheduleOverrideScope.FROM_WEEK) },
+            onHideAllWeeks = { handleCourseSkip(lpEvent, lpWeek, ScheduleOverrideScope.ALL_WEEKS) },
             onRestoreDefault = {
                 viewModel.resetCourseToDefault(lpEvent.rule.stableCourseKey)
             }
@@ -2316,9 +2447,11 @@ private fun TomorrowPreviewSection(
 @Composable
 private fun CourseNoteSheetContent(
     event: CourseEvent,
+    eventWeek: Int,
     notes: CourseNotesSnapshot,
     onSave: (NoteScope, String) -> Unit,
     onDelete: (NoteScope) -> Unit,
+    onRequestDeleteCourse: (() -> Unit)? = null,
     onRestoreDefault: (() -> Unit)? = null
 ) {
     val palette = LocalGlassPalette.current
@@ -2352,22 +2485,53 @@ private fun CourseNoteSheetContent(
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "${event.start.toLocalDate()} · ${event.timeRangeLabel()} · ${event.room.ifBlank { "教室待定" }}",
+            text = "第 $eventWeek 周 · ${event.start.toLocalDate()} · ${event.timeRangeLabel()} · ${event.room.ifBlank { "教室待定" }}",
             fontSize = 12.sp,
             color = palette.textSecondary
         )
-        if (onRestoreDefault != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (event.rule.isCustom) "删除该自建日程" else "恢复教务默认安排",
-                color = palette.accent,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onRestoreDefault() }
-                    .padding(vertical = 3.dp)
-            )
+        if (onRestoreDefault != null || onRequestDeleteCourse != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onRequestDeleteCourse != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.danger.copy(alpha = if (palette.isDark) 0.20f else 0.10f))
+                            .clickable { onRequestDeleteCourse() }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (event.rule.isCustom) "删除日程" else "删除 / 停课",
+                            color = palette.danger,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (onRestoreDefault != null && !event.rule.isCustom) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent.copy(alpha = if (palette.isDark) 0.20f else 0.10f))
+                            .clickable { onRestoreDefault() }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "恢复教务默认",
+                            color = palette.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))

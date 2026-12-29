@@ -4,13 +4,17 @@ import { fileIo } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
+  CourseNoteEntry,
   createDefaultAppConfig,
-  createMockLifeData,
-  createMockPartnerScheduleData,
-  createMockScheduleData,
+  createEmptyLifeData,
+  createEmptyPartnerScheduleData,
+  createEmptyScheduleData,
+  DEFAULT_SECTION_TIMES,
   DriftAppConfig,
   LifeOverviewData,
-  ScheduleData
+  ScheduleData,
+  ScheduleOverride,
+  SectionTime
 } from '../model/ScheduleModels';
 
 const DOMAIN = 0x0000;
@@ -48,6 +52,9 @@ const KEY_SCHOOL_NAME = 'school_name';
 const SCHEDULE_CACHE_FILENAME = 'drift_schedule_cache.json';
 const PARTNER_CACHE_FILENAME = 'drift_partner_schedule_cache.json';
 const UTILITY_CACHE_FILENAME = 'drift_utility_cache.json';
+const NOTES_CACHE_FILENAME = 'drift_course_notes.json';
+const OVERRIDES_CACHE_FILENAME = 'drift_overrides.json';
+const CUSTOM_PERIODS_FILENAME = 'custom_periods.json';
 
 function generateDefaultDeviceId(): string {
   const randomPart: string = Math.floor(Math.random() * 1000000).toString(16);
@@ -61,7 +68,14 @@ export class ScheduleStore {
   private cacheFilePath: string = '';
   private partnerCacheFilePath: string = '';
   private utilityCacheFilePath: string = '';
+  private notesCacheFilePath: string = '';
+  private overridesCacheFilePath: string = '';
+  private customPeriodsFilePath: string = '';
   private initialized: boolean = false;
+
+  private memoryNotes: CourseNoteEntry[] = [];
+  private memoryOverrides: ScheduleOverride[] = [];
+  private memorySectionTimes: SectionTime[] = DEFAULT_SECTION_TIMES;
 
   private memoryConfig: DriftAppConfig = createDefaultAppConfig(generateDefaultDeviceId());
 
@@ -88,6 +102,9 @@ export class ScheduleStore {
       this.cacheFilePath = `${context.filesDir}/${SCHEDULE_CACHE_FILENAME}`;
       this.partnerCacheFilePath = `${context.filesDir}/${PARTNER_CACHE_FILENAME}`;
       this.utilityCacheFilePath = `${context.filesDir}/${UTILITY_CACHE_FILENAME}`;
+      this.notesCacheFilePath = `${context.filesDir}/${NOTES_CACHE_FILENAME}`;
+      this.overridesCacheFilePath = `${context.filesDir}/${OVERRIDES_CACHE_FILENAME}`;
+      this.customPeriodsFilePath = `${context.filesDir}/${CUSTOM_PERIODS_FILENAME}`;
       this.initialized = true;
 
       // 确保持久化一个稳定的 deviceId
@@ -283,21 +300,21 @@ export class ScheduleStore {
   }
 
   /**
-   * 从沙箱文件读取缓存课表 JSON；若无缓存或读取失败则回退到内置 Mock 课表
+   * 从沙箱文件读取缓存课表 JSON；若无缓存或读取失败则返回空课表
    */
   public loadCachedSchedule(): ScheduleData {
     if (this.cacheFilePath.length === 0) {
-      return createMockScheduleData();
+      return createEmptyScheduleData();
     }
 
     try {
       const exists: boolean = fileIo.accessSync(this.cacheFilePath);
       if (!exists) {
-        return createMockScheduleData();
+        return createEmptyScheduleData();
       }
       const rawJson: string = fileIo.readTextSync(this.cacheFilePath);
       if (rawJson.trim().length === 0) {
-        return createMockScheduleData();
+        return createEmptyScheduleData();
       }
       const parsed: ScheduleData = JSON.parse(rawJson) as ScheduleData;
       if (parsed && parsed.semester && Array.isArray(parsed.courses)) {
@@ -309,7 +326,7 @@ export class ScheduleStore {
         error.code, error.message);
     }
 
-    return createMockScheduleData();
+    return createEmptyScheduleData();
   }
 
   /**
@@ -331,7 +348,7 @@ export class ScheduleStore {
         hilog.warn(DOMAIN, TAG, 'Failed to parse partner schedule cache.');
       }
     }
-    return createMockPartnerScheduleData();
+    return createEmptyPartnerScheduleData();
   }
 
   public savePartnerScheduleCache(data: ScheduleData): boolean {
@@ -350,11 +367,84 @@ export class ScheduleStore {
         hilog.warn(DOMAIN, TAG, 'Failed to parse utility cache.');
       }
     }
-    return createMockLifeData();
+    return createEmptyLifeData();
   }
 
   public saveUtilityCache(data: LifeOverviewData): boolean {
     return this.writeJsonFile(this.utilityCacheFilePath, JSON.stringify(data));
+  }
+
+  public loadCourseNotes(): CourseNoteEntry[] {
+    const raw: string = this.readJsonFile(this.notesCacheFilePath);
+    if (raw.length > 0) {
+      try {
+        const parsed: CourseNoteEntry[] = JSON.parse(raw) as CourseNoteEntry[];
+        if (Array.isArray(parsed)) {
+          this.memoryNotes = parsed;
+          return parsed;
+        }
+      } catch (_err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to parse course notes cache.');
+      }
+    }
+    return this.memoryNotes;
+  }
+
+  public saveCourseNotes(notes: CourseNoteEntry[]): boolean {
+    this.memoryNotes = notes;
+    return this.writeJsonFile(this.notesCacheFilePath, JSON.stringify(notes));
+  }
+
+  public loadOverrides(): ScheduleOverride[] {
+    const raw: string = this.readJsonFile(this.overridesCacheFilePath);
+    if (raw.length > 0) {
+      try {
+        const parsed: ScheduleOverride[] = JSON.parse(raw) as ScheduleOverride[];
+        if (Array.isArray(parsed)) {
+          this.memoryOverrides = parsed;
+          return parsed;
+        }
+      } catch (_err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to parse overrides cache.');
+      }
+    }
+    return this.memoryOverrides;
+  }
+
+  public saveOverrides(overrides: ScheduleOverride[]): boolean {
+    this.memoryOverrides = overrides;
+    return this.writeJsonFile(this.overridesCacheFilePath, JSON.stringify(overrides));
+  }
+
+  public loadCustomSectionTimes(): SectionTime[] {
+    const raw: string = this.readJsonFile(this.customPeriodsFilePath);
+    if (raw.length > 0) {
+      try {
+        const parsed: SectionTime[] = JSON.parse(raw) as SectionTime[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          this.memorySectionTimes = parsed;
+          return parsed;
+        }
+      } catch (_err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to parse custom periods.');
+      }
+    }
+    return this.memorySectionTimes;
+  }
+
+  public saveCustomSectionTimes(times: SectionTime[]): boolean {
+    this.memorySectionTimes = times;
+    return this.writeJsonFile(this.customPeriodsFilePath, JSON.stringify(times));
+  }
+
+  public resetCustomSectionTimes(): SectionTime[] {
+    const defaults: SectionTime[] = [];
+    for (let i = 0; i < DEFAULT_SECTION_TIMES.length; i++) {
+      const s: SectionTime = DEFAULT_SECTION_TIMES[i];
+      defaults.push({ section: s.section, startTime: s.startTime, endTime: s.endTime });
+    }
+    this.saveCustomSectionTimes(defaults);
+    return defaults;
   }
 
   private readJsonFile(path: string): string {

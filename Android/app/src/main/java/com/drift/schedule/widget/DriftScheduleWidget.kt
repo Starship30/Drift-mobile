@@ -458,33 +458,20 @@ private fun DriftWidget4x2Content(
             }
 
             val extraCount = (courses.size - maxVisible).coerceAtLeast(0)
-            if (extraCount > 0 || cached.isDemo) {
+            if (extraCount > 0) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (extraCount > 0) {
-                        Text(
-                            text = "+$extraCount 节",
-                            style = TextStyle(
-                                color = IosWidgetColors.secondary,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    if (cached.isDemo) {
-                        Text(
-                            text = "示例数据",
-                            style = TextStyle(
-                                color = IosWidgetColors.tertiary,
-                                fontSize = 8.sp
-                            ),
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = "+$extraCount 节",
+                        style = TextStyle(
+                            color = IosWidgetColors.secondary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        maxLines = 1
+                    )
                 }
             }
         }

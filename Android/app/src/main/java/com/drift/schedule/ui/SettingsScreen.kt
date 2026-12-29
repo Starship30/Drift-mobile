@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -100,6 +101,7 @@ import com.drift.schedule.automation.ClassAutomationManager
 import com.drift.schedule.data.ScheduleRepository
 import com.drift.schedule.data.SyncDiagnosticLog
 import com.drift.schedule.ui.theme.CourseColorTheme
+import com.drift.schedule.ui.theme.IosCircleIconButton
 import com.drift.schedule.ui.theme.IosIcons
 import com.drift.schedule.ui.theme.IosOptionTabRow
 import com.drift.schedule.ui.theme.IosPillTextField
@@ -760,38 +762,25 @@ private fun SettingsSubPageScaffold(
             ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // iOS Sub-page Navigation Bar: "< 设置" + centered title
+        // iOS 26 Sub-page Navigation Bar: Circular Liquid Glass "<" Pebble + centered title
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(48.dp)
         ) {
-            Row(
+            IosCircleIconButton(
+                icon = IosIcons.ChevronLeft,
+                contentDescription = "返回设置",
+                onClick = onBack,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBack)
-                    .padding(end = 10.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = IosIcons.ChevronLeft,
-                    contentDescription = "返回设置",
-                    tint = palette.accent,
-                    modifier = Modifier.size(24.dp)
-                )
-                Text(
-                    text = "设置",
-                    color = palette.accent,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                    .offset(x = (-6).dp)
+            )
             Text(
                 text = title,
                 color = palette.textPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -1453,7 +1442,7 @@ private fun ScheduleDataSettingsContent(
             "暂无云端同步记录"
         }
         Text(
-            text = "当前数据：${if (state.cached.isDemo) "示例课表" else "本地离线课表"} · 共 ${schedule.courses.size} 组课程\n" +
+            text = "当前数据：${if (schedule.courses.isEmpty()) "暂无课表" else "本地离线课表"} · 共 ${schedule.courses.size} 组课程\n" +
                 "第 1 周周一：${schedule.semesterStart}（${if (state.hasManualSemesterStartOverride) "已手动校准" else "自动识别"}）\n" +
                 "上次同步：$syncLabel",
             fontSize = 12.sp,
@@ -1485,10 +1474,10 @@ private fun ScheduleDataSettingsContent(
         }
         Spacer(modifier = Modifier.height(6.dp))
         TextButton(
-            onClick = { viewModel.resetToDemoData() },
+            onClick = { viewModel.clearScheduleCache() },
             contentPadding = PaddingValues(0.dp)
         ) {
-            Text("恢复示例课表", color = palette.textSecondary, fontSize = 13.sp)
+            Text("清空本地课表缓存", color = palette.danger, fontSize = 13.sp)
         }
     }
 }

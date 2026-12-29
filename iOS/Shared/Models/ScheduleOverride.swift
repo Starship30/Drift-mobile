@@ -8,16 +8,17 @@ public enum ScheduleOverrideType: String, Codable, CaseIterable {
 
 public enum ScheduleOverrideScope: String, Codable, CaseIterable {
     case singleWeek
+    case fromWeek
     case allWeeks
 }
 
-/// Cross-platform unified local schedule override patch (identical JSON schema to Android).
+/// Cross-platform unified local schedule override patch (identical JSON schema to Android & HarmonyOS).
 /// Stored separately from the read-only JWXT base schedule so campus sync never overwrites user edits.
 public struct ScheduleOverride: Codable, Hashable, Identifiable {
     public let id: String
     public let type: String // "modify" | "skip" | "custom"
     public let courseKey: String?
-    public let scope: String // "singleWeek" | "allWeeks"
+    public let scope: String // "singleWeek" | "fromWeek" | "allWeeks"
     public let targetWeek: Int?
 
     public let name: String?
@@ -78,16 +79,32 @@ public struct ScheduleOverride: Codable, Hashable, Identifiable {
     public var summaryBadge: String {
         switch overrideType {
         case .modify: return "已修改"
-        case .skip: return overrideScope == .singleWeek ? "单周停课" : "已隐藏"
+        case .skip:
+            switch overrideScope {
+            case .singleWeek: return "单周停课"
+            case .fromWeek: return "后续停课"
+            case .allWeeks: return "已隐藏"
+            }
         case .custom: return "自建日程"
         }
     }
 
     public var summarySubtitle: String {
         var parts: [String] = []
-        if overrideScope == .singleWeek, let w = targetWeek {
-            parts.append("仅第 \(w) 周")
-        } else {
+        switch overrideScope {
+        case .singleWeek:
+            if let w = targetWeek {
+                parts.append("仅第 \(w) 周")
+            } else {
+                parts.append("单周")
+            }
+        case .fromWeek:
+            if let w = targetWeek {
+                parts.append("第 \(w) 周及以后")
+            } else {
+                parts.append("后续周次")
+            }
+        case .allWeeks:
             parts.append("全部周次")
         }
         if let d = dayOfWeek, (1...7).contains(d) {
@@ -152,18 +169,28 @@ public enum ScheduleOverrideEngine {
                 appliedAllWeeksId = patch.id
             }
 
-            // 3. Collect singleWeek skips & singleWeek modifies
+            // 3. Collect singleWeek skips, fromWeek skips & singleWeek modifies
             let skippedWeeks = Set(
                 matching
                     .filter { $0.overrideType == .skip && $0.overrideScope == .singleWeek }
                     .compactMap(\.targetWeek)
             )
+            let minSkipFromWeek = matching
+                .filter { $0.overrideType == .skip && $0.overrideScope == .fromWeek }
+                .compactMap(\.targetWeek)
+                .min()
+
+            let isWeekSkipped: (Int) -> Bool = { week in
+                if skippedWeeks.contains(week) { return true }
+                if let cutoff = minSkipFromWeek, week >= cutoff { return true }
+                return false
+            }
 
             let singleWeekMods = matching
                 .filter { $0.overrideType == .modify && $0.overrideScope == .singleWeek && $0.targetWeek != nil }
 
             let overriddenWeeks = Set(singleWeekMods.compactMap(\.targetWeek))
-            let remainingWeeks = workingWeeks.filter { !skippedWeeks.contains($0) && !overriddenWeeks.contains($0) }
+            let remainingWeeks = workingWeeks.filter { !isWeekSkipped($0) && !overriddenWeeks.contains($0) }
 
             if !remainingWeeks.isEmpty {
                 resultCourses.append(
@@ -187,7 +214,7 @@ public enum ScheduleOverrideEngine {
             // Emit single-week modified splits (group multiple patches targeting the same week)
             let groupedByWeek = Dictionary(grouping: singleWeekMods, by: { $0.targetWeek! })
             for (week, patches) in groupedByWeek.sorted(by: { $0.key < $1.key }) {
-                if skippedWeeks.contains(week) { continue }
+                if isWeekSkipped(week) { continue }
                 var sTitle = workingTitle
                 var sRoom = workingRoom
                 var sTeacher = workingTeacher

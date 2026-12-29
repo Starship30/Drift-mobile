@@ -19,7 +19,7 @@ struct ScheduleWidgetEntry: TimelineEntry {
     static func previewPlaceholder(now: Date = Date()) -> ScheduleWidgetEntry {
         ScheduleWidgetEntry(
             date: now,
-            dayView: WidgetDayView.compute(schedule: .sample, now: now),
+            dayView: nil,
             backgroundImage: nil,
             dimAlpha: 0.30,
             blurRadius: 0,

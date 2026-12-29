@@ -17,8 +17,8 @@ struct ExamWidgetEntry: TimelineEntry {
     static func previewPlaceholder(now: Date = Date()) -> ExamWidgetEntry {
         ExamWidgetEntry(
             date: now,
-            exams: ExamSnapshot.sample.upcoming(from: now),
-            isSynced: true,
+            exams: [],
+            isSynced: false,
             backgroundImage: nil,
             dimAlpha: 0.30,
             blurRadius: 0,

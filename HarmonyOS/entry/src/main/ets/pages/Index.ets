@@ -2,15 +2,21 @@ import { curves } from '@kit.ArkUI';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
+  buildCourseKey,
+  CourseItem,
+  CourseNoteEntry,
   createDefaultAppConfig,
-  createMockLifeData,
-  createMockPartnerScheduleData,
-  createMockScheduleData,
+  createEmptyLifeData,
+  createEmptyPartnerScheduleData,
+  createEmptyScheduleData,
+  DEFAULT_SECTION_TIMES,
   DriftAppConfig,
   DriftSyncResult,
   ExamItem,
   LifeOverviewData,
   ScheduleData,
+  ScheduleOverride,
+  SectionTime,
   SemesterConfig
 } from '../model/ScheduleModels';
 import { ScheduleStore } from '../store/ScheduleStore';
@@ -33,6 +39,7 @@ import { LiquidGlassModifier, LiquidGlassVariant } from '../components/LiquidGla
 import { CampusLoginSheet } from '../components/CampusLoginSheet';
 import { DormPickerSheet } from '../components/DormPickerSheet';
 import { AddExamSheet } from '../components/AddExamSheet';
+import { AddCustomCourseSheet } from '../components/AddCustomCourseSheet';
 import { ScheduleView } from '../views/ScheduleView';
 import { LifeView } from '../views/LifeView';
 import { ExamsView } from '../views/ExamsView';
@@ -58,16 +65,21 @@ struct Index {
   @StorageProp('bottomSafeHeight') bottomSafeHeight: number = 0;
 
   @State currentTabIndex: number = 0;
-  @State mySchedule: ScheduleData = createMockScheduleData();
-  @State partnerSchedule: ScheduleData = createMockPartnerScheduleData();
-  @State lifeData: LifeOverviewData = createMockLifeData();
+  @State mySchedule: ScheduleData = createEmptyScheduleData();
+  @State partnerSchedule: ScheduleData = createEmptyPartnerScheduleData();
+  @State lifeData: LifeOverviewData = createEmptyLifeData();
   @State appConfig: DriftAppConfig = createDefaultAppConfig();
 
   @State isLoggedIn: boolean = false;
   @State showLoginSheet: boolean = false;
   @State showDormPickerSheet: boolean = false;
   @State showAddExamSheet: boolean = false;
+  @State showAddCustomCourseSheet: boolean = false;
+  @State customCourseTargetWeek: number = 1;
   @State hasCustomDorm: boolean = false;
+  @State scheduleOverrides: ScheduleOverride[] = [];
+  @State courseNotes: CourseNoteEntry[] = [];
+  @State customSectionTimes: SectionTime[] = DEFAULT_SECTION_TIMES;
   @State isSyncingSchedule: boolean = false;
   @State isSyncingAcademic: boolean = false;
   @State isSyncingUtility: boolean = false;
@@ -117,6 +129,9 @@ struct Index {
     this.mySchedule = this.store.loadCachedSchedule();
     this.partnerSchedule = this.store.loadPartnerSchedule();
     this.lifeData = this.store.loadUtilityCache();
+    this.scheduleOverrides = this.store.loadOverrides();
+    this.courseNotes = this.store.loadCourseNotes();
+    this.customSectionTimes = this.store.loadCustomSectionTimes();
   }
 
   private getBottomContentInset(): number {
@@ -653,6 +668,163 @@ struct Index {
     }
   }
 
+  private handleSaveCourseNote(course: CourseItem, noteText: string): void {
+    const key: string = buildCourseKey(course);
+    const nextNotes: CourseNoteEntry[] = [];
+    for (let i = 0; i < this.courseNotes.length; i++) {
+      if (this.courseNotes[i].key !== key) {
+        nextNotes.push(this.courseNotes[i]);
+      }
+    }
+    if (noteText.trim().length > 0) {
+      nextNotes.push({ key: key, note: noteText.trim() });
+    }
+    this.courseNotes = nextNotes;
+    this.store.saveCourseNotes(nextNotes);
+  }
+
+  private handleSkipCourse(course: CourseItem, weekNum: number, scope: string): void {
+    const isCustom: boolean = course.isCustom === true || course.id.startsWith('custom_');
+    const nextOverrides: ScheduleOverride[] = [];
+    if (isCustom) {
+      let updated: boolean = false;
+      for (let i = 0; i < this.scheduleOverrides.length; i++) {
+        const existing: ScheduleOverride = this.scheduleOverrides[i];
+        if (existing.id === course.id) {
+          const baseWeeks: number[] = existing.weeks !== undefined && existing.weeks.length > 0
+            ? existing.weeks
+            : course.weeks;
+          const remaining: number[] = [];
+          for (let wIdx = 0; wIdx < baseWeeks.length; wIdx++) {
+            const w: number = baseWeeks[wIdx];
+            if (scope === 'singleWeek' && w !== weekNum) {
+              remaining.push(w);
+            } else if (scope === 'fromWeek' && w < weekNum) {
+              remaining.push(w);
+            }
+          }
+          if (remaining.length > 0 && scope !== 'allWeeks') {
+            nextOverrides.push({
+              id: existing.id,
+              type: existing.type,
+              courseKey: existing.courseKey,
+              scope: remaining.length === 1 ? 'singleWeek' : 'allWeeks',
+              targetWeek: remaining.length === 1 ? remaining[0] : existing.targetWeek,
+              name: existing.name,
+              location: existing.location,
+              teacher: existing.teacher,
+              dayOfWeek: existing.dayOfWeek,
+              startSection: existing.startSection,
+              endSection: existing.endSection,
+              weeks: remaining,
+              colorHex: existing.colorHex
+            });
+            updated = true;
+          }
+        } else {
+          nextOverrides.push(existing);
+        }
+      }
+      this.scheduleOverrides = nextOverrides;
+      this.store.saveOverrides(nextOverrides);
+      this.scheduleBannerText = updated
+        ? (scope === 'fromWeek' ? `已删除「${course.name}」第 ${weekNum} 周及后续日程` : `已删除「${course.name}」第 ${weekNum} 周日程`)
+        : `已删除自定义日程「${course.name}」`;
+      setTimeout(() => {
+        this.scheduleBannerText = '';
+      }, 2500);
+      return;
+    }
+
+    const key: string = buildCourseKey(course);
+    for (let i = 0; i < this.scheduleOverrides.length; i++) {
+      nextOverrides.push(this.scheduleOverrides[i]);
+    }
+    const skipOv: ScheduleOverride = {
+      id: `skip_${Date.now()}`,
+      type: 'skip',
+      courseKey: key,
+      scope: scope,
+      targetWeek: weekNum
+    };
+    nextOverrides.push(skipOv);
+    this.scheduleOverrides = nextOverrides;
+    this.store.saveOverrides(nextOverrides);
+    if (scope === 'allWeeks') {
+      this.scheduleBannerText = `已隐藏整门课程「${course.name}」`;
+    } else if (scope === 'fromWeek') {
+      this.scheduleBannerText = `已隐藏「${course.name}」第 ${weekNum} 周及后续周次`;
+    } else {
+      this.scheduleBannerText = `已将「${course.name}」设为第 ${weekNum} 周停课`;
+    }
+    setTimeout(() => {
+      this.scheduleBannerText = '';
+    }, 2500);
+  }
+
+  private handleAddCustomCourseOverride(override: ScheduleOverride): void {
+    const nextOverrides: ScheduleOverride[] = [];
+    for (let i = 0; i < this.scheduleOverrides.length; i++) {
+      nextOverrides.push(this.scheduleOverrides[i]);
+    }
+    nextOverrides.push(override);
+    this.scheduleOverrides = nextOverrides;
+    this.store.saveOverrides(nextOverrides);
+    this.scheduleBannerText = `已添加自定义日程：${override.name ?? ''}`;
+    setTimeout(() => {
+      this.scheduleBannerText = '';
+    }, 2500);
+  }
+
+  private handleRemoveOverride(overrideId: string): void {
+    const nextOverrides: ScheduleOverride[] = [];
+    for (let i = 0; i < this.scheduleOverrides.length; i++) {
+      if (this.scheduleOverrides[i].id !== overrideId) {
+        nextOverrides.push(this.scheduleOverrides[i]);
+      }
+    }
+    this.scheduleOverrides = nextOverrides;
+    this.store.saveOverrides(nextOverrides);
+  }
+
+  private handleClearAllOverrides(): void {
+    this.scheduleOverrides = [];
+    this.store.saveOverrides([]);
+  }
+
+  private handleUpdateSectionTime(section: number, startTime: string, endTime: string): void {
+    const next: SectionTime[] = [];
+    for (let i = 0; i < this.customSectionTimes.length; i++) {
+      const s: SectionTime = this.customSectionTimes[i];
+      if (s.section === section) {
+        next.push({ section: s.section, startTime: startTime, endTime: endTime });
+      } else {
+        next.push({ section: s.section, startTime: s.startTime, endTime: s.endTime });
+      }
+    }
+    this.customSectionTimes = next;
+    this.store.saveCustomSectionTimes(next);
+  }
+
+  private handleResetSectionTimes(): void {
+    this.customSectionTimes = this.store.resetCustomSectionTimes();
+  }
+
+  @Builder
+  private buildAddCustomCourseSheet() {
+    AddCustomCourseSheet({
+      currentWeek: this.customCourseTargetWeek,
+      liquidGlassEnabled: this.appConfig.liquidGlassEnabled,
+      bottomSafeHeight: Math.max(this.bottomSafeHeight, 20),
+      onConfirm: (ov: ScheduleOverride) => {
+        this.handleAddCustomCourseOverride(ov);
+      },
+      onClose: () => {
+        this.showAddCustomCourseSheet = false;
+      }
+    })
+  }
+
   @Builder
   private buildAddExamSheet() {
     AddExamSheet({
@@ -885,11 +1057,27 @@ struct Index {
             mySchedule: this.mySchedule,
             partnerSchedule: this.partnerSchedule,
             appConfig: this.appConfig,
+            overrides: this.scheduleOverrides,
+            courseNotes: this.courseNotes,
+            customSectionTimes: this.customSectionTimes,
             topSafeHeight: this.topSafeHeight,
             bottomInsetHeight: this.getBottomContentInset(),
             syncBannerText: this.scheduleBannerText,
             onRefreshRequest: () => {
               this.handleRefreshSchedule();
+            },
+            onOpenAddCustomCourse: (currentWeek: number) => {
+              this.customCourseTargetWeek = currentWeek;
+              this.showAddCustomCourseSheet = true;
+            },
+            onSaveCourseNote: (course: CourseItem, noteText: string) => {
+              this.handleSaveCourseNote(course, noteText);
+            },
+            onSkipCourse: (course: CourseItem, weekNum: number, scope: string) => {
+              this.handleSkipCourse(course, weekNum, scope);
+            },
+            onDeleteCustomCourse: (courseId: string) => {
+              this.handleRemoveOverride(courseId);
             }
           })
         }
@@ -942,6 +1130,8 @@ struct Index {
             semesterCode: this.mySchedule.semester.semesterCode,
             semesterStartDate: this.mySchedule.semester.startDate,
             courseCount: this.mySchedule.courses.length,
+            overrides: this.scheduleOverrides,
+            sectionTimes: this.customSectionTimes,
             dormName: this.lifeData.utility.dormName,
             hasCustomDorm: this.hasCustomDorm,
             isSyncing: this.isSyncingSchedule || this.isSyncingPartner || this.isSyncingUtility,
@@ -981,17 +1171,29 @@ struct Index {
             onImportScheduleJson: (rawJson: string): boolean => {
               return this.handleImportScheduleJson(rawJson);
             },
+            onUpdateSectionTime: (section: number, startTime: string, endTime: string) => {
+              this.handleUpdateSectionTime(section, startTime, endTime);
+            },
+            onResetSectionTimes: () => {
+              this.handleResetSectionTimes();
+            },
+            onRemoveOverride: (overrideId: string) => {
+              this.handleRemoveOverride(overrideId);
+            },
+            onClearAllOverrides: () => {
+              this.handleClearAllOverrides();
+            },
             onUpdateConfig: (updated: DriftAppConfig) => {
               this.handleSaveConfig(updated);
             },
             onUpdateSemesterStart: (newDate: string) => {
               this.handleUpdateSemesterStart(newDate);
             },
-            onResetMockSchedule: () => {
-              const demo: ScheduleData = createMockScheduleData();
-              this.mySchedule = demo;
-              this.store.saveScheduleCache(demo);
-              this.settingsStatusText = '已恢复内置示例数据';
+            onClearScheduleCache: () => {
+              const empty: ScheduleData = createEmptyScheduleData();
+              this.mySchedule = empty;
+              this.store.saveScheduleCache(empty);
+              this.settingsStatusText = '已清空本地课表缓存';
             }
           })
         }
@@ -1048,6 +1250,21 @@ struct Index {
           blurStyle: BlurStyle.Regular,
           onDisappear: () => {
             this.showAddExamSheet = false;
+          }
+        })
+
+      Column()
+        .width(0)
+        .height(0)
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.showAddCustomCourseSheet, this.buildAddCustomCourseSheet(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Color.Transparent,
+          blurStyle: BlurStyle.Regular,
+          onDisappear: () => {
+            this.showAddCustomCourseSheet = false;
           }
         })
     }

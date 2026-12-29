@@ -26,7 +26,7 @@
 | 周网格一屏一体显示（无上下滚动） | ✅ | ⚠️ | ⚠️ | Android 已用 `BoxWithConstraints` 动态分配 12 节行高 |
 | 官方 1–12 节作息时间 (`07:50–21:50`) | ✅ | ✅ | ⚠️ | 鸿蒙需核对 `DEFAULT_SECTION_TIMES` 与 Android/iOS 完全一致 |
 | 节数自定义时间 (`custom_periods.json`) | ✅ | ✅ | ❌ | 鸿蒙尚未提供自定义节次时间编辑与隔离存储 |
-| 本地覆写层 (`ScheduleOverride` / `overrides`) | ✅ | ✅ | ❌ | Android/iOS 完整互通；鸿蒙尚未引入 `overrides` 覆写层 |
+| 本地覆写层 (`ScheduleOverride` / `overrides`) | ✅ | ✅ | ✅ | 三端均已统一支持 `singleWeek` / `fromWeek`（提前结课）/ `allWeeks` 停课删除，且课程详情页均直达三选一入口；鸿蒙支持停课与自定义日程覆写 |
 | 周网格长按拖拽调课 + 空白格长按新建 | ✅ | ✅ | ❌ | Android/iOS 已支持；鸿蒙暂未实现 |
 | 日视图长按快捷菜单 | ✅ | ✅ | ❌ | Android/iOS 已支持 |
 | 双人/搭子课表双槽位双向共享 (`/api/drift`) | ✅ | ✅ | ⚠️ | Android/iOS 已对齐 `https://starbase401.top/api/drift` 双向配对、单向共享与 3 秒轮询，上传前剥离个人覆写；鸿蒙 UI 联调中 |

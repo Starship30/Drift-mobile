@@ -154,11 +154,14 @@
 
 ### 6.2 本地课表覆写层 (`ScheduleOverride`)
 
-与教务底表严格隔离，双端导出合并 JSON 互通字段：
+与教务底表严格隔离，三端导出合并 JSON 互通字段：
 - `id`: String
 - `type`: `"modify"` | `"skip"` | `"custom"`
 - `courseKey`: String?（格式：`课程名|原星期|原起始节`）
-- `scope`: `"singleWeek"` | `"allWeeks"`
+- `scope`: `"singleWeek"` | `"fromWeek"` | `"allWeeks"`
+  - `singleWeek`：仅作用于 `targetWeek` 单周（临时停课/调课）
+  - `fromWeek`：作用于 **`week >= targetWeek`** 的所有后续周次（适用于提前结课、下周起不再上的课程，同时保留此前已上课的历史周次；复用 `targetWeek` 字段，零新增字段）
+  - `allWeeks`：作用于该课程全部周次（整门隐藏/全局修改）
 - `targetWeek`: Int?
 - 可选覆写字段：`name`、`location`、`teacher`、`dayOfWeek`、`startSection`、`endSection`、`weeks` (`Int[]`)、`colorIndex` (`Int?`)
 

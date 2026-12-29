@@ -371,7 +371,7 @@ struct ScheduleTabView: View {
         f.dateFormat = "M月d日"
         let base = f.string(from: viewModel.selectedDate)
         if viewModel.isDemoSchedule && !viewModel.viewingPartnerSchedule {
-            return "\(base) · 示例课表（点击右上角登录）"
+            return "\(base) · 未同步课表（点击右上角登录）"
         }
         return viewModel.activeSchedule.semesterCode.isEmpty ? base : "\(base) · \(viewModel.activeSchedule.semesterCode)"
     }
@@ -610,16 +610,24 @@ struct ScheduleTabView: View {
 
         Divider()
 
-        Button {
-            viewModel.skipCourse(event, scope: .singleWeek, targetWeek: week)
-        } label: {
-            Label("本周停课（仅第 \(week) 周）", systemImage: "calendar.badge.minus")
+        if !event.rule.isCustom || event.rule.weeks.count > 1 {
+            Button {
+                viewModel.skipCourse(event, scope: .singleWeek, targetWeek: week)
+            } label: {
+                Label("仅第 \(week) 周停课", systemImage: "calendar.badge.minus")
+            }
+
+            Button {
+                viewModel.skipCourse(event, scope: .fromWeek, targetWeek: week)
+            } label: {
+                Label("从第 \(week) 周起不再显示（结课）", systemImage: "calendar.badge.exclamationmark")
+            }
         }
 
         Button(role: .destructive) {
             viewModel.skipCourse(event, scope: .allWeeks, targetWeek: nil)
         } label: {
-            Label(event.rule.isCustom ? "删除自定义日程" : "隐藏整门课", systemImage: "eye.slash")
+            Label(event.rule.isCustom ? "删除自定义日程" : "彻底隐藏整门课", systemImage: "eye.slash")
         }
 
         if viewModel.hasOverride(for: event) && !event.rule.isCustom {
@@ -1021,6 +1029,11 @@ private struct CourseDetailSheet: View {
 
     @State private var noteScope: NoteScope = .session
     @State private var noteDraft: String = ""
+    @State private var showDeleteDialog: Bool = false
+
+    private var eventWeek: Int {
+        max(1, viewModel.activeSchedule.weekNumber(at: event.start))
+    }
 
     var body: some View {
         NavigationStack {
@@ -1050,26 +1063,46 @@ private struct CourseDetailSheet: View {
                         let weeksText = event.rule.weeks.map(String.init).joined(separator: ", ")
                         detailRow(icon: "calendar", text: "上课周次：第 \(weeksText) 周")
 
-                        if !viewModel.viewingPartnerSchedule && viewModel.hasOverride(for: event) {
+                        if !viewModel.viewingPartnerSchedule {
                             Divider()
                                 .padding(.vertical, 2)
-                            Button(role: .destructive) {
-                                viewModel.restoreCourseToDefault(event)
-                                dismiss()
-                            } label: {
-                                Label(
-                                    event.rule.isCustom ? "删除自定义日程" : "恢复教务默认",
-                                    systemImage: event.rule.isCustom ? "trash" : "arrow.uturn.backward"
-                                )
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color.red.opacity(0.10))
-                                )
+                            HStack(spacing: 10) {
+                                Button(role: .destructive) {
+                                    showDeleteDialog = true
+                                } label: {
+                                    Label(
+                                        event.rule.isCustom ? "删除日程" : "删除 / 停课",
+                                        systemImage: "trash"
+                                    )
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.red.opacity(0.10))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                if viewModel.hasOverride(for: event) && !event.rule.isCustom {
+                                    Button {
+                                        viewModel.restoreCourseToDefault(event)
+                                        dismiss()
+                                    } label: {
+                                        Label("恢复教务默认", systemImage: "arrow.uturn.backward")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 9)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .fill(Color.accentColor.opacity(0.12))
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(16)
@@ -1167,6 +1200,33 @@ private struct CourseDetailSheet: View {
             }
             .onAppear {
                 loadDraft(for: noteScope)
+            }
+            .confirmationDialog(
+                event.rule.isCustom ? "删除日程" : "删除 / 停课",
+                isPresented: $showDeleteDialog,
+                titleVisibility: .visible
+            ) {
+                if !event.rule.isCustom || event.rule.weeks.count > 1 {
+                    Button("仅删除第 \(eventWeek) 周（本周停课）") {
+                        viewModel.skipCourse(event, scope: .singleWeek, targetWeek: eventWeek)
+                        dismiss()
+                    }
+                    Button("从第 \(eventWeek) 周起不再显示（结课）", role: .destructive) {
+                        viewModel.skipCourse(event, scope: .fromWeek, targetWeek: eventWeek)
+                        dismiss()
+                    }
+                }
+                Button(event.rule.isCustom ? "删除整条自建日程" : "彻底隐藏整门课（全部周次）", role: .destructive) {
+                    viewModel.skipCourse(event, scope: .allWeeks, targetWeek: nil)
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if event.rule.isCustom {
+                    Text("\(event.title) · 第 \(eventWeek) 周")
+                } else {
+                    Text("\(event.title) · 第 \(eventWeek) 周\n删除后教务同步不会恢复，可在「设置 → 课表与数据 → 手动调整管理」随时还原。")
+                }
             }
         }
     }

@@ -2,6 +2,8 @@ import {
   createDefaultAppConfig,
   DEFAULT_SECTION_TIMES,
   DriftAppConfig,
+  getDayOfWeekLabel,
+  ScheduleOverride,
   SectionTime
 } from '../model/ScheduleModels';
 
@@ -12,6 +14,7 @@ enum SettingsRoute {
   UTILITY = 'utility',
   DATA = 'data',
   SECTION_TIMES = 'section_times',
+  OVERRIDES = 'overrides',
   APPEARANCE = 'appearance',
   NOTIFICATIONS = 'notifications',
   ABOUT = 'about',
@@ -161,7 +164,9 @@ export struct SettingsView {
   @Prop semesterCode: string = '2026-2027-1';
   @Prop semesterStartDate: string = '2026-09-07';
   @Prop courseCount: number = 10;
-  @Prop dormName: string = '清风苑 3 栋 · 512';
+  @Prop overrides: ScheduleOverride[] = [];
+  @Prop sectionTimes: SectionTime[] = DEFAULT_SECTION_TIMES;
+  @Prop dormName: string = '';
   @Prop hasCustomDorm: boolean = false;
   @Prop isSyncing: boolean = false;
   @Prop syncStatusText: string = '';
@@ -174,6 +179,9 @@ export struct SettingsView {
   @State relayUrlDraft: string = '';
   @State jsonImportDraft: string = '';
   @State showJsonImportBox: boolean = false;
+  @State editingSectionNum: number = -1;
+  @State editStartDraft: string = '';
+  @State editEndDraft: string = '';
   @State widgetPreviewSize: number = 1; // 0 = 2x2, 1 = 2x4, 2 = 4x4
   @State feedbackBanner: string = '';
 
@@ -188,9 +196,13 @@ export struct SettingsView {
   onResetDormSelection: () => void = () => {};
   onExportScheduleJson: () => void = () => {};
   onImportScheduleJson: (rawJson: string) => boolean = () => false;
+  onUpdateSectionTime: (section: number, startTime: string, endTime: string) => void = () => {};
+  onResetSectionTimes: () => void = () => {};
+  onRemoveOverride: (overrideId: string) => void = () => {};
+  onClearAllOverrides: () => void = () => {};
   onUpdateConfig: (updated: DriftAppConfig) => void = () => {};
   onUpdateSemesterStart: (newDate: string) => void = () => {};
-  onResetMockSchedule: () => void = () => {};
+  onClearScheduleCache: () => void = () => {};
 
   aboutToAppear(): void {
     this.pairCodeDraft = this.config.pairCode;
@@ -276,7 +288,7 @@ export struct SettingsView {
   }
 
   private getParentRoute(): SettingsRoute {
-    if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+    if (this.currentRoute === SettingsRoute.SECTION_TIMES || this.currentRoute === SettingsRoute.OVERRIDES) {
       return SettingsRoute.DATA;
     }
     if (this.currentRoute === SettingsRoute.DISCLAIMER) {
@@ -286,7 +298,7 @@ export struct SettingsView {
   }
 
   private getBackLabel(): string {
-    if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
+    if (this.currentRoute === SettingsRoute.SECTION_TIMES || this.currentRoute === SettingsRoute.OVERRIDES) {
       return '课表';
     }
     if (this.currentRoute === SettingsRoute.DISCLAIMER) {
@@ -327,6 +339,9 @@ export struct SettingsView {
     }
     if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
       return '作息时间表';
+    }
+    if (this.currentRoute === SettingsRoute.OVERRIDES) {
+      return '手动调整管理';
     }
     if (this.currentRoute === SettingsRoute.APPEARANCE) {
       return '外观与小组件';
@@ -615,7 +630,7 @@ export struct SettingsView {
           iconBg: '#8E8E93',
           isCircle: false,
           title: '关于与反馈',
-          trailing: 'v1.2.2',
+          trailing: 'v1.2.3',
           onTap: () => {
             this.currentRoute = SettingsRoute.ABOUT;
           }
@@ -1052,11 +1067,11 @@ export struct SettingsView {
         })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
         SettingsActionRow({
-          icon: '❐',
-          label: '恢复内置示例课表数据',
+          icon: '✕',
+          label: '清空本地课表缓存',
           onTap: () => {
-            this.onResetMockSchedule();
-            this.feedbackBanner = '已恢复默认示例课表';
+            this.onClearScheduleCache();
+            this.feedbackBanner = '已清空本地课表缓存';
           }
         })
       }
@@ -1075,11 +1090,22 @@ export struct SettingsView {
         SettingsInfoRow({ label: '开学日期', value: this.semesterStartDate })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
         SettingsInfoRow({
-          label: '作息时间表',
-          value: '官方 12 节',
+          label: '手动调整管理',
+          value: this.overrides.length > 0 ? `${this.overrides.length} 项` : '无',
           showChevron: true,
           onTap: () => {
             this.feedbackBanner = '';
+            this.currentRoute = SettingsRoute.OVERRIDES;
+          }
+        })
+        Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+        SettingsInfoRow({
+          label: '作息时间表',
+          value: '12 节可自定义',
+          showChevron: true,
+          onTap: () => {
+            this.feedbackBanner = '';
+            this.editingSectionNum = -1;
             this.currentRoute = SettingsRoute.SECTION_TIMES;
           }
         })
@@ -1093,13 +1119,13 @@ export struct SettingsView {
     .width('100%')
   }
 
-  // ===== 4.1 二级子页：官方 12 节作息时间表 =====
+  // ===== 4.1 二级子页：官方/自定义 12 节作息时间表 =====
   @Builder
   private buildSectionTimesPage() {
     Column({ space: 12 }) {
-      this.buildSectionLabel('韩山师范学院官方 1–12 节作息时间')
+      this.buildSectionLabel('点击任意节次即可修改起止时间（独立持久化，教务同步不覆盖）')
       Column() {
-        ForEach(DEFAULT_SECTION_TIMES, (sec: SectionTime, idx: number) => {
+        ForEach(this.sectionTimes, (sec: SectionTime, idx: number) => {
           Column() {
             Row() {
               Text(`第 ${sec.section} 节`)
@@ -1109,22 +1135,181 @@ export struct SettingsView {
               Blank()
               Text(`${sec.startTime} – ${sec.endTime}`)
                 .fontSize(14)
-                .fontColor($r('app.color.drift_text_secondary'))
+                .fontColor(this.editingSectionNum === sec.section ? $r('app.color.drift_accent') : $r('app.color.drift_text_secondary'))
             }
             .width('100%')
             .padding({ top: 12, bottom: 12 })
+            .onClick(() => {
+              if (this.editingSectionNum === sec.section) {
+                this.editingSectionNum = -1;
+              } else {
+                this.editingSectionNum = sec.section;
+                this.editStartDraft = sec.startTime;
+                this.editEndDraft = sec.endTime;
+              }
+            })
 
-            if (idx < DEFAULT_SECTION_TIMES.length - 1) {
+            if (this.editingSectionNum === sec.section) {
+              Row({ space: 8 }) {
+                TextInput({ text: this.editStartDraft, placeholder: '07:50' })
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .borderRadius(10)
+                  .backgroundColor($r('app.color.drift_card_bg'))
+                  .onChange((v: string) => {
+                    this.editStartDraft = v;
+                  })
+                Text('–')
+                  .fontSize(14)
+                  .fontColor($r('app.color.drift_text_secondary'))
+                TextInput({ text: this.editEndDraft, placeholder: '08:35' })
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .borderRadius(10)
+                  .backgroundColor($r('app.color.drift_card_bg'))
+                  .onChange((v: string) => {
+                    this.editEndDraft = v;
+                  })
+                Button('保存', { type: ButtonType.Capsule })
+                  .height(34)
+                  .padding({ left: 14, right: 14 })
+                  .fontSize(12.5)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor($r('app.color.drift_accent'))
+                  .onClick(() => {
+                    const sTrim: string = this.editStartDraft.trim();
+                    const eTrim: string = this.editEndDraft.trim();
+                    if (/^\d{2}:\d{2}$/.test(sTrim) && /^\d{2}:\d{2}$/.test(eTrim)) {
+                      this.onUpdateSectionTime(sec.section, sTrim, eTrim);
+                      this.editingSectionNum = -1;
+                      this.feedbackBanner = `已更新第 ${sec.section} 节时间为 ${sTrim}–${eTrim}`;
+                    } else {
+                      this.feedbackBanner = '时间格式请使用 HH:MM（如 08:00）';
+                    }
+                  })
+              }
+              .width('100%')
+              .padding({ bottom: 12 })
+            }
+
+            if (idx < this.sectionTimes.length - 1) {
               Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
             }
           }
-        }, (sec: SectionTime) => `sec-time-${sec.section}`)
+        }, (sec: SectionTime) => `sec-time-${sec.section}-${sec.startTime}-${sec.endTime}`)
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
       .borderRadius(18)
       .backgroundColor($r('app.color.drift_surface_elevated'))
       .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+
+      Column() {
+        SettingsActionRow({
+          icon: '↻',
+          label: '恢复韩师官方 12 节默认作息时间',
+          onTap: () => {
+            this.onResetSectionTimes();
+            this.editingSectionNum = -1;
+            this.feedbackBanner = '已恢复官方默认作息时间表';
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .borderRadius(18)
+      .backgroundColor($r('app.color.drift_surface_elevated'))
+      .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+    }
+    .width('100%')
+  }
+
+  // ===== 4.2 二级子页：手动调整管理（停课 / 自定义日程） =====
+  @Builder
+  private buildOverridesPage() {
+    Column({ space: 12 }) {
+      if (this.overrides.length === 0) {
+        Column({ space: 8 }) {
+          Text('暂无手动调整记录')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.drift_text_primary'))
+          Text('在课表页左上角点击 + 可添加自定义日程，点击任意课程详情可设置单周停课。')
+            .fontSize(12.5)
+            .textAlign(TextAlign.Center)
+            .fontColor($r('app.color.drift_text_secondary'))
+        }
+        .width('100%')
+        .padding(24)
+        .borderRadius(18)
+        .backgroundColor($r('app.color.drift_surface_elevated'))
+        .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+      } else {
+        this.buildSectionLabel(`共 ${this.overrides.length} 项本地调整（与教务同步隔离）`)
+        Column() {
+          ForEach(this.overrides, (ov: ScheduleOverride, idx: number) => {
+            Column() {
+              Row({ space: 10 }) {
+                Column({ space: 3 }) {
+                  Text(ov.type === 'custom' ? `[自定义] ${ov.name ?? '未命名'}` : `[停课] ${ov.courseKey.split('|')[0]}`)
+                    .fontSize(14.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.drift_text_primary'))
+                  Text(
+                    ov.type === 'custom'
+                      ? `${getDayOfWeekLabel(ov.dayOfWeek ?? 1)} 第 ${ov.startSection ?? 1}–${ov.endSection ?? 1} 节 · ${ov.scope === 'allWeeks' ? '全学期' : `第 ${ov.targetWeek} 周`}`
+                      : (ov.scope === 'allWeeks'
+                        ? '全学期隐藏'
+                        : (ov.scope === 'fromWeek' ? `第 ${ov.targetWeek} 周及以后停课` : `仅第 ${ov.targetWeek} 周停课`))
+                  )
+                    .fontSize(12)
+                    .fontColor($r('app.color.drift_text_secondary'))
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Text('移除')
+                  .fontSize(13)
+                  .fontColor($r('app.color.drift_danger'))
+                  .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    this.onRemoveOverride(ov.id);
+                  })
+              }
+              .width('100%')
+              .padding({ top: 12, bottom: 12 })
+
+              if (idx < this.overrides.length - 1) {
+                Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
+              }
+            }
+          }, (ov: ScheduleOverride) => `ov-item-${ov.id}`)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .borderRadius(18)
+        .backgroundColor($r('app.color.drift_surface_elevated'))
+        .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+
+        Column() {
+          SettingsActionRow({
+            icon: '',
+            label: '清空全部手动调整',
+            isDestructive: true,
+            onTap: () => {
+              this.onClearAllOverrides();
+              this.feedbackBanner = '已清空全部停课与自定义日程';
+            }
+          })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .borderRadius(18)
+        .backgroundColor($r('app.color.drift_surface_elevated'))
+        .border({ width: 0.8, color: $r('app.color.drift_glass_border') })
+      }
     }
     .width('100%')
   }
@@ -1542,7 +1727,7 @@ export struct SettingsView {
 
       this.buildSectionLabel('应用信息')
       Column() {
-        SettingsInfoRow({ label: '版本', value: '1.2.2' })
+        SettingsInfoRow({ label: '版本', value: '1.2.3' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
         SettingsInfoRow({ label: '最低系统', value: 'HarmonyOS NEXT' })
         Divider().strokeWidth(0.5).color($r('app.color.drift_grid_line'))
@@ -1689,6 +1874,8 @@ export struct SettingsView {
             this.buildDataPage()
           } else if (this.currentRoute === SettingsRoute.SECTION_TIMES) {
             this.buildSectionTimesPage()
+          } else if (this.currentRoute === SettingsRoute.OVERRIDES) {
+            this.buildOverridesPage()
           } else if (this.currentRoute === SettingsRoute.APPEARANCE) {
             this.buildAppearancePage()
           } else if (this.currentRoute === SettingsRoute.NOTIFICATIONS) {

@@ -156,41 +156,6 @@ public struct ExamSnapshot: Codable {
             .filter { ($0.daysRemaining(from: now) ?? -1) < 0 || $0.finished }
             .sorted { ($0.parsedDate() ?? .distantPast) > ($1.parsedDate() ?? .distantPast) }
     }
-
-    public static var sample: ExamSnapshot {
-        let cal = Calendar.current
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        let d1 = f.string(from: cal.date(byAdding: .day, value: 6, to: Date()) ?? Date())
-        let d2 = f.string(from: cal.date(byAdding: .day, value: 12, to: Date()) ?? Date())
-        return ExamSnapshot(
-            semesterId: "2026-1",
-            exams: [
-                ExamItem(
-                    id: "sample-1",
-                    courseName: "数据结构与算法",
-                    examTypeName: "期末考试",
-                    date: d1,
-                    timeStart: "09:00",
-                    timeEnd: "11:00",
-                    placeName: "教学楼 A-301",
-                    seatNo: "18"
-                ),
-                ExamItem(
-                    id: "sample-2",
-                    courseName: "高等数学 A",
-                    examTypeName: "期末考试",
-                    date: d2,
-                    timeStart: "14:30",
-                    timeEnd: "16:30",
-                    placeName: "教学楼 B-105",
-                    seatNo: "07"
-                )
-            ],
-            updatedAtMillis: Int64(Date().timeIntervalSince1970 * 1000)
-        )
-    }
 }
 
 public struct GradeSubItem: Codable, Hashable {

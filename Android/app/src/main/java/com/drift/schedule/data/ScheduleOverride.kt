@@ -19,6 +19,7 @@ enum class ScheduleOverrideType(val raw: String) {
 
 enum class ScheduleOverrideScope(val raw: String) {
     SINGLE_WEEK("singleWeek"),
+    FROM_WEEK("fromWeek"),
     ALL_WEEKS("allWeeks");
 
     companion object {
@@ -28,14 +29,14 @@ enum class ScheduleOverrideScope(val raw: String) {
 }
 
 /**
- * Cross-platform unified local schedule override patch (100% identical JSON schema to iOS).
+ * Cross-platform unified local schedule override patch (100% identical JSON schema to iOS & HarmonyOS).
  * Stored separately from the read-only JWXT base schedule so campus sync never overwrites user edits.
  */
 data class ScheduleOverride(
     val id: String = UUID.randomUUID().toString(),
     val type: String, // "modify" | "skip" | "custom"
     val courseKey: String? = null,
-    val scope: String = ScheduleOverrideScope.ALL_WEEKS.raw, // "singleWeek" | "allWeeks"
+    val scope: String = ScheduleOverrideScope.ALL_WEEKS.raw, // "singleWeek" | "fromWeek" | "allWeeks"
     val targetWeek: Int? = null,
     val name: String? = null,
     val location: String? = null,
@@ -60,17 +61,27 @@ data class ScheduleOverride(
     val summaryBadge: String
         get() = when (overrideType) {
             ScheduleOverrideType.MODIFY -> "已修改"
-            ScheduleOverrideType.SKIP -> if (overrideScope == ScheduleOverrideScope.SINGLE_WEEK) "单周停课" else "已隐藏"
+            ScheduleOverrideType.SKIP -> when (overrideScope) {
+                ScheduleOverrideScope.SINGLE_WEEK -> "单周停课"
+                ScheduleOverrideScope.FROM_WEEK -> "后续停课"
+                ScheduleOverrideScope.ALL_WEEKS -> "已隐藏"
+            }
             ScheduleOverrideType.CUSTOM -> "自建日程"
         }
 
     val summarySubtitle: String
         get() {
             val parts = mutableListOf<String>()
-            if (overrideScope == ScheduleOverrideScope.SINGLE_WEEK && targetWeek != null) {
-                parts.add("仅第 $targetWeek 周")
-            } else {
-                parts.add("全部周次")
+            when {
+                overrideScope == ScheduleOverrideScope.SINGLE_WEEK && targetWeek != null -> {
+                    parts.add("仅第 $targetWeek 周")
+                }
+                overrideScope == ScheduleOverrideScope.FROM_WEEK && targetWeek != null -> {
+                    parts.add("第 $targetWeek 周及以后")
+                }
+                else -> {
+                    parts.add("全部周次")
+                }
             }
             val d = dayOfWeek
             if (d != null && d in 1..7) {
@@ -181,17 +192,25 @@ object ScheduleOverrideEngine {
                 }
             }
 
-            // 3. Collect singleWeek skips & singleWeek modifies
+            // 3. Collect singleWeek skips, fromWeek skips & singleWeek modifies
             val skippedWeeks = matching
                 .filter { it.overrideType == ScheduleOverrideType.SKIP && it.overrideScope == ScheduleOverrideScope.SINGLE_WEEK }
                 .mapNotNull { it.targetWeek }
                 .toSet()
 
+            val minSkipFromWeek = matching
+                .filter { it.overrideType == ScheduleOverrideType.SKIP && it.overrideScope == ScheduleOverrideScope.FROM_WEEK }
+                .mapNotNull { it.targetWeek }
+                .minOrNull()
+
+            fun isWeekSkipped(week: Int): Boolean =
+                week in skippedWeeks || (minSkipFromWeek != null && week >= minSkipFromWeek)
+
             val singleWeekMods = matching
                 .filter { it.overrideType == ScheduleOverrideType.MODIFY && it.overrideScope == ScheduleOverrideScope.SINGLE_WEEK && it.targetWeek != null }
 
             val overriddenWeeks = singleWeekMods.mapNotNull { it.targetWeek }.toSet()
-            val remainingWeeks = workingWeeks.filter { it !in skippedWeeks && it !in overriddenWeeks }
+            val remainingWeeks = workingWeeks.filter { !isWeekSkipped(it) && it !in overriddenWeeks }
 
             if (remainingWeeks.isNotEmpty()) {
                 resultCourses.add(
@@ -215,7 +234,7 @@ object ScheduleOverrideEngine {
             // Emit single-week modified splits
             val groupedByWeek = singleWeekMods.groupBy { it.targetWeek!! }
             for ((week, patches) in groupedByWeek.entries.sortedBy { it.key }) {
-                if (week in skippedWeeks) continue
+                if (isWeekSkipped(week)) continue
                 var sTitle = workingTitle
                 var sRoom = workingRoom
                 var sTeacher = workingTeacher

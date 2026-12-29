@@ -687,7 +687,7 @@ private struct ScheduleDataSettingsView: View {
 
             Section("本地缓存信息") {
                 LabeledContent("课程组数", value: "\(viewModel.schedule.courses.count) 组")
-                LabeledContent("学期代码", value: viewModel.schedule.semesterCode.isEmpty ? "本地 / 示例" : viewModel.schedule.semesterCode)
+                LabeledContent("学期代码", value: viewModel.schedule.semesterCode.isEmpty ? "未同步" : viewModel.schedule.semesterCode)
                 LabeledContent("手动调整", value: viewModel.scheduleOverrides.isEmpty ? "无" : "\(viewModel.scheduleOverrides.count) 条")
                 Button {
                     showPeriodEditor = true

@@ -1311,20 +1311,21 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun resetToDemoData() {
+    fun clearScheduleCache() {
         viewModelScope.launch {
-            val demo = withContext(Dispatchers.IO) {
+            val empty = withContext(Dispatchers.IO) {
                 repository.clearUserCache()
                 appPreferences.manualSemesterStartOverride = null
-                repository.loadDemoSchedule()
+                repository.loadEmptySchedule()
             }
             _uiState.update {
                 it.copy(
-                    cached = demo,
+                    cached = empty,
                     hasManualSemesterStartOverride = false,
-                    snackbarMessage = "已恢复内置示例课表，小组件已同步刷新。"
+                    snackbarMessage = "已清空本地课表缓存，小组件已同步刷新。"
                 )
             }
+            ClassAutomationManager.evaluateAndSchedule(getApplication())
             WidgetRefreshScheduler.refreshNowAndScheduleNext(getApplication())
         }
     }
@@ -2039,16 +2040,16 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     fun clearCredentialsAndCache() {
         viewModelScope.launch {
-            val demo = withContext(Dispatchers.IO) {
+            val empty = withContext(Dispatchers.IO) {
                 wipeAccountDataInMemoryAndDisk()
                 credentialStore.clearAll()
                 appPreferences.clearSyncOverride()
                 repository.clearUserCache()
-                repository.loadDemoSchedule()
+                repository.loadEmptySchedule()
             }
             _uiState.update {
                 it.copy(
-                    cached = demo,
+                    cached = empty,
                     utility = UtilitySnapshot(),
                     exams = ExamSnapshot(),
                     grades = GradeSnapshot(),

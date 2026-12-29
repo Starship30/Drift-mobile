@@ -61,6 +61,7 @@ fun CourseLongPressActionSheet(
     onPickColor: (Int) -> Unit,
     onReschedule: () -> Unit,
     onSkipThisWeek: () -> Unit,
+    onSkipFromWeek: () -> Unit,
     onHideAllWeeks: () -> Unit,
     onRestoreDefault: () -> Unit
 ) {
@@ -142,14 +143,22 @@ fun CourseLongPressActionSheet(
             }
             HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
 
-            SheetActionItem(label = "仅第 $currentWeek 周停课", color = Color(0xFFFF9500)) {
-                onDismiss()
-                onSkipThisWeek()
+            if (!event.rule.isCustom || event.rule.weeks.size > 1) {
+                SheetActionItem(label = "仅第 $currentWeek 周停课", color = Color(0xFFFF9500)) {
+                    onDismiss()
+                    onSkipThisWeek()
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+
+                SheetActionItem(label = "从第 $currentWeek 周起不再显示（结课）", color = Color(0xFFFF6B00)) {
+                    onDismiss()
+                    onSkipFromWeek()
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
             }
-            HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
 
             SheetActionItem(
-                label = if (event.rule.isCustom) "删除该自建日程" else "隐藏整门课",
+                label = if (event.rule.isCustom) "删除该自建日程" else "彻底隐藏整门课",
                 color = palette.danger
             ) {
                 onDismiss()
@@ -164,6 +173,125 @@ fun CourseLongPressActionSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * Unified 3-choice Course Delete / Skip Sheet (launched from Course Detail on both Week Grid & Day View):
+ * - Single week skip (`singleWeek`)
+ * - From this week onwards (`fromWeek`) — ideal for courses ending early next week
+ * - Hide entire course (`allWeeks`) / Delete custom schedule
+ */
+@Composable
+fun CourseDeleteActionSheet(
+    event: CourseEvent,
+    targetWeek: Int,
+    onDismiss: () -> Unit,
+    onSkipThisWeek: () -> Unit,
+    onSkipFromWeek: () -> Unit,
+    onHideAllWeeks: () -> Unit
+) {
+    val palette = LocalGlassPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isSingleCustom = event.rule.isCustom && event.rule.weeks.size <= 1
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.solidCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = if (event.rule.isCustom) "删除日程" else "删除 / 停课",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "${event.title} · 第 $targetWeek 周 ${WEEKDAY_LABELS.getOrElse(event.rule.weekday) { "" }} ${event.sectionLabel()}",
+                fontSize = 12.sp,
+                color = palette.textSecondary
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+
+            if (!isSingleCustom) {
+                DeleteChoiceItem(
+                    title = "仅删除第 $targetWeek 周（本周停课）",
+                    subtitle = "仅隐藏本周该节次，其他周次不受影响",
+                    titleColor = Color(0xFFFF9500)
+                ) {
+                    onDismiss()
+                    onSkipThisWeek()
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+
+                DeleteChoiceItem(
+                    title = "从第 $targetWeek 周起不再显示",
+                    subtitle = "隐藏第 $targetWeek 周及之后所有周次，保留前面历史记录",
+                    titleColor = Color(0xFFFF5E3A)
+                ) {
+                    onDismiss()
+                    onSkipFromWeek()
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = palette.separator)
+            }
+
+            DeleteChoiceItem(
+                title = if (event.rule.isCustom) "删除整条自建日程" else "彻底隐藏整门课（全部周次）",
+                subtitle = if (event.rule.isCustom) "移除该自定义日程的全部安排" else "整个学期不再显示，教务同步不会恢复",
+                titleColor = palette.danger
+            ) {
+                onDismiss()
+                onHideAllWeeks()
+            }
+
+            if (!event.rule.isCustom) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "可在「设置 → 课表与数据 → 手动调整管理」随时还原。",
+                    fontSize = 11.5.sp,
+                    color = palette.textTertiary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteChoiceItem(
+    title: String,
+    subtitle: String,
+    titleColor: Color,
+    onClick: () -> Unit
+) {
+    val palette = LocalGlassPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 13.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = titleColor
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = subtitle,
+            fontSize = 12.sp,
+            color = palette.textSecondary
+        )
     }
 }
 
