@@ -106,6 +106,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
@@ -526,7 +527,6 @@ fun DriftScheduleScreen(
                 val haptic = LocalHapticFeedback.current
                 val touchSlop = LocalViewConfiguration.current.touchSlop
                 val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 5.dp)
-                val barCompositeLayer = rememberGraphicsLayer()
                 var barRootOffset by remember { mutableStateOf(Offset.Zero) }
                 val isDropletActive by remember(state.liquidGlassEnabled) {
                     derivedStateOf { state.liquidGlassEnabled && physics.morph.value > 0.005f }
@@ -711,45 +711,10 @@ fun DriftScheduleScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {}
 
-                        // Layer B: Sharp Foreground (thin bar hairline + resting pill + unselected & active Tabs)
-                        // Recorded into `barCompositeLayer` WITHOUT the outer bar's blur so the crystal droplet
-                        // looks straight through to the SHARP live page backdrop + bent bar border + vivid RGB prism!
-                        val dropletBarTint = if (palette.isDark) {
-                            Color(0xFF1C1C20).copy(alpha = 0.16f)
-                        } else {
-                            Color.White.copy(alpha = 0.14f)
-                        }
-                        val dropletBarRim = if (palette.isDark) {
-                            Color.White.copy(alpha = 0.28f)
-                        } else {
-                            Color.Black.copy(alpha = 0.13f)
-                        }
+                        // Layer B: Sharp Foreground (resting pill + unselected & optically magnified active Tabs)
+                        // Drawn directly with ZERO offscreen GraphicsLayer.record -> 0 stale drag lag & 0 RenderThread races!
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawWithContent {
-                                    // Single drawContent() per frame (official Compose GraphicsLayer.record pattern)
-                                    if (isDropletActive && LiquidGlassSupport.isAgslSupported && size.width >= 1f && size.height >= 1f) {
-                                        val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
-                                            physics.morph.value + physics.jellyStretch.value
-                                        if (frameTick.isNaN()) return@drawWithContent
-                                        barCompositeLayer.record {
-                                            // Faint tint + crisp capsule rim inside droplet so outer bar edge visibly bends!
-                                            val h = size.height
-                                            val cr = CornerRadius(h * 0.5f, h * 0.5f)
-                                            drawRoundRect(color = dropletBarTint, cornerRadius = cr)
-                                            drawRoundRect(
-                                                color = dropletBarRim,
-                                                cornerRadius = cr,
-                                                style = Stroke(width = 0.9.dp.toPx())
-                                            )
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        drawLayer(barCompositeLayer)
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             // Resting flat soft-gray pill (matches iOS 26 idle state; fades out as crystal droplet inflates)
                             Box(
@@ -835,7 +800,14 @@ fun DriftScheduleScreen(
                                             )
                                         }
                                         clipPath(clip) {
-                                            this@drawWithContent.drawContent()
+                                            val mag = lerpFloat(1f, 1.09f, m)
+                                            if (mag > 1.001f) {
+                                                scale(scaleX = mag, scaleY = mag, pivot = Offset(cx, cy)) {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                            } else {
+                                                this@drawWithContent.drawContent()
+                                            }
                                         }
                                     },
                                 verticalAlignment = Alignment.CenterVertically
@@ -874,7 +846,6 @@ fun DriftScheduleScreen(
                         // Overflowing iOS 26 Crystal Liquid Glass Droplet Lens (ON TOP of bar & text!)
                         if (isDropletActive) {
                             LiquidGlassDropletOverlay(
-                                barCompositeLayer = barCompositeLayer,
                                 liquidGlassEnabled = state.liquidGlassEnabled,
                                 morphProvider = { physics.morph.value },
                                 jellyStretchProvider = { physics.jellyStretch.value },
@@ -886,20 +857,7 @@ fun DriftScheduleScreen(
                                 baseHeightPx = innerHeightPx,
                                 expandScaleX = 1.08f,
                                 expandScaleY = 1.26f,
-                                cornerRadiusDp = null,
-                                pageBackdropLayer = if (LiquidGlassSupport.isAgslSupported) tabBackdropLayer else null,
-                                barRootOffsetProvider = {
-                                    Offset(
-                                        x = barRootOffset.x + physics.overscrollPx.value * 0.14f,
-                                        y = barRootOffset.y
-                                    )
-                                },
-                                pageBackdropRootOffsetProvider = { tabBackdropRootOffset },
-                                surroundingColor = palette.background,
-                                refractionHeightDp = 20.dp,
-                                refractionAmountDp = 40.dp,
-                                dispersionDp = 6.8.dp,
-                                centerMagnify = 1.12f
+                                cornerRadiusDp = null
                             )
                         }
                     }

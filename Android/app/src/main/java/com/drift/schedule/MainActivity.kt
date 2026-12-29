@@ -1,5 +1,7 @@
 package com.drift.schedule
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -75,6 +77,8 @@ class MainActivity : ComponentActivity() {
         const val TAB_ACADEMIC = "academic"
         const val TAB_SETTINGS = "settings"
         private const val CRASH_LOG_FILE = "last_crash_log.txt"
+        private const val CRASH_PREFS = "drift_crash_diag_prefs"
+        private const val KEY_LAST_EXIT_TS = "last_seen_exit_ts"
         @Volatile
         private var crashTrapInstalled = false
 
@@ -99,13 +103,62 @@ class MainActivity : ComponentActivity() {
         }
 
         fun consumeLastCrashLog(appContext: Context): String? {
-            return runCatching {
+            val javaCrash = runCatching {
                 val f = File(appContext.filesDir, CRASH_LOG_FILE)
-                if (!f.exists()) return null
-                val text = f.readText(Charsets.UTF_8).trim()
-                f.delete()
-                text.takeIf { it.isNotEmpty() }
+                if (!f.exists()) null else {
+                    val text = f.readText(Charsets.UTF_8).trim()
+                    f.delete()
+                    text.takeIf { it.isNotEmpty() }
+                }
             }.getOrNull()
+            if (javaCrash != null) return javaCrash
+
+            // Android 11+ (API 30+): also surface native RenderThread/HWUI crashes & ANRs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                return runCatching {
+                    val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                        ?: return null
+                    val prefs = appContext.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+                    val lastSeenTs = prefs.getLong(KEY_LAST_EXIT_TS, 0L)
+                    val exits = am.getHistoricalProcessExitReasons(appContext.packageName, 0, 5)
+                    val crashExit = exits.firstOrNull { info ->
+                        info.timestamp > lastSeenTs && info.reason in setOf(
+                            ApplicationExitInfo.REASON_CRASH,
+                            ApplicationExitInfo.REASON_CRASH_NATIVE,
+                            ApplicationExitInfo.REASON_ANR,
+                            ApplicationExitInfo.REASON_SIGNALED
+                        )
+                    } ?: return null
+                    prefs.edit().putLong(KEY_LAST_EXIT_TS, crashExit.timestamp).apply()
+                    val reasonName = when (crashExit.reason) {
+                        ApplicationExitInfo.REASON_CRASH -> "REASON_CRASH (Java)"
+                        ApplicationExitInfo.REASON_CRASH_NATIVE -> "REASON_CRASH_NATIVE (HWUI/Native)"
+                        ApplicationExitInfo.REASON_ANR -> "REASON_ANR (UI Freeze)"
+                        ApplicationExitInfo.REASON_SIGNALED -> "REASON_SIGNALED"
+                        else -> "REASON_${crashExit.reason}"
+                    }
+                    val traceSnippet = runCatching {
+                        crashExit.traceInputStream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                            val buf = CharArray(2500)
+                            val n = reader.read(buf)
+                            if (n > 0) String(buf, 0, n) else null
+                        }
+                    }.getOrNull()
+                    buildString {
+                        appendLine("App: Drift v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                        appendLine("ExitReason: $reasonName (status=${crashExit.status})")
+                        if (!crashExit.description.isNullOrBlank()) {
+                            appendLine("Description: ${crashExit.description}")
+                        }
+                        if (!traceSnippet.isNullOrBlank()) {
+                            appendLine()
+                            append(traceSnippet)
+                        }
+                    }.trim()
+                }.getOrNull()
+            }
+            return null
         }
 
         fun createOpenTabIntent(

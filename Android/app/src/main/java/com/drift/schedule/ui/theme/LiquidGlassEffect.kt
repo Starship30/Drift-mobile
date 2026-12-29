@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -480,7 +481,6 @@ fun rememberLiquidGlassDropletPhysics(maxOverscrollDp: Dp = 5.dp): LiquidGlassDr
  */
 @Composable
 fun LiquidGlassDropletOverlay(
-    barCompositeLayer: GraphicsLayer,
     liquidGlassEnabled: Boolean,
     morphProvider: () -> Float,
     jellyStretchProvider: () -> Float,
@@ -491,6 +491,7 @@ fun LiquidGlassDropletOverlay(
     expandScaleX: Float = 1.08f,
     expandScaleY: Float = 1.26f,
     cornerRadiusDp: Dp? = null, // null = full capsule (CircleShape)
+    barCompositeLayer: GraphicsLayer? = null,
     pageBackdropLayer: GraphicsLayer? = null,
     barRootOffsetProvider: () -> Offset = { Offset.Zero },
     pageBackdropRootOffsetProvider: () -> Offset = { Offset.Zero },
@@ -504,25 +505,13 @@ fun LiquidGlassDropletOverlay(
     val palette = LocalGlassPalette.current
     val density = LocalDensity.current
     val isDark = palette.isDark
-    val useAgsl = LiquidGlassSupport.isAgslSupported
 
-    val refractHeightPx = with(density) { refractionHeightDp.toPx() }
-    val refractAmountPx = with(density) { refractionAmountDp.toPx() }
-    val dispersionPx = with(density) { dispersionDp.toPx() }
-    val rimPx = with(density) { 1.25.dp.toPx() }
     val fixedCornerPx = cornerRadiusDp?.let { with(density) { it.toPx() } }
     val dropletShape: Shape = cornerRadiusDp?.let { RoundedCornerShape(it) } ?: CircleShape
 
-    val agslShader = remember(useAgsl) {
-        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_DROPLET_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
-    val cachedEffectKey = remember { floatArrayOf(-1f, -1f, -1f, -1f) } // [w, h, qMorph, isDark]
-    val cachedComposeEffect = remember { arrayOfNulls<androidx.compose.ui.graphics.RenderEffect>(1) }
-
+    // Pure-Canvas overflowing crystal droplet (zero offscreen GraphicsLayer.record & zero RuntimeShader
+    // uniform mutation races with RenderThread, while keeping 120fps physics, optical sheen, prismatic
+    // chromatic Fresnel rim glints & Apple's double-contour glass border on all API 26–36 devices).
     Box(
         modifier = Modifier
             .layout { measurable, _ ->
@@ -552,184 +541,125 @@ fun LiquidGlassDropletOverlay(
                 ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.11f)
                 spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.15f)
             }
-    ) {
-        // Layer 1: Real-time optical refraction lens interior (AGSL on API 33+ / clear glass dome on API 26–32)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer {
-                    val m = morphProvider().coerceIn(0f, 1f)
-                    val w = size.width
-                    val h = size.height
-                    shape = dropletShape
-                    clip = true
-                    if (useAgsl && agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && w > 2f && h > 2f && m > 0.005f) {
-                        val qW = w.roundToInt().toFloat()
-                        val qH = h.roundToInt().toFloat()
-                        val qM = (m * 50f).roundToInt() / 50f
-                        val darkFlag = if (isDark) 1f else 0f
-                        if (cachedComposeEffect[0] == null ||
-                            cachedEffectKey[0] != qW ||
-                            cachedEffectKey[1] != qH ||
-                            cachedEffectKey[2] != qM ||
-                            cachedEffectKey[3] != darkFlag
-                        ) {
-                            val cRadius = fixedCornerPx?.coerceAtMost(minOf(w, h) * 0.5f) ?: (minOf(w, h) * 0.5f)
-                            agslShader.setFloatUniform("resolution", w, h)
-                            agslShader.setFloatUniform("cornerRadius", cRadius)
-                            agslShader.setFloatUniform("isDark", darkFlag)
-                            agslShader.setFloatUniform("morph", m)
-                            agslShader.setFloatUniform("refractionHeight", refractHeightPx)
-                            agslShader.setFloatUniform("refractionAmount", refractAmountPx)
-                            agslShader.setFloatUniform("dispersionPx", dispersionPx)
-                            agslShader.setFloatUniform("centerMagnify", centerMagnify)
-                            agslShader.setFloatUniform("vibrancySat", if (isDark) 1.50f else 1.44f)
-                            agslShader.setFloatUniform("highlightStrength", if (isDark) 0.54f else 0.52f)
-                            agslShader.setFloatUniform("rimPx", rimPx)
-                            cachedEffectKey[0] = qW
-                            cachedEffectKey[1] = qH
-                            cachedEffectKey[2] = qM
-                            cachedEffectKey[3] = darkFlag
-                            cachedComposeEffect[0] = runCatching {
-                                RenderEffect
-                                    .createRuntimeShaderEffect(agslShader, "content")
-                                    .asComposeRenderEffect()
-                            }.getOrNull()
+            .drawBehind {
+                val m = morphProvider().coerceIn(0f, 1f)
+                if (m <= 0.005f) return@drawBehind
+                val cRadius = fixedCornerPx?.coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                    ?: (minOf(size.width, size.height) * 0.5f)
+                val cr = CornerRadius(cRadius, cRadius)
+
+                // 1. Crystal-clear glass dome fill (keeps magnified active icon & label razor sharp underneath)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.22f * m),
+                                Color.White.copy(alpha = 0.03f * m),
+                                Color.White.copy(alpha = 0.05f * m),
+                                Color.White.copy(alpha = 0.14f * m)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.36f * m),
+                                Color.White.copy(alpha = 0.04f * m),
+                                Color.White.copy(alpha = 0.03f * m),
+                                Color.White.copy(alpha = 0.22f * m)
+                            )
                         }
-                        renderEffect = cachedComposeEffect[0]
-                    } else {
-                        renderEffect = null
-                    }
-                }
-                .drawBehind {
-                    // Read ALL snapshot providers directly here so every 1px horizontal slide invalidates drawBehind!
-                    val m = morphProvider().coerceIn(0f, 1f)
-                    if (m <= 0.005f) return@drawBehind
-                    val stretch = jellyStretchProvider()
-                    val stretchFactor = (1f + stretch).coerceIn(0.92f, 1.10f)
-                    val sx = lerpFloat(1f, expandScaleX, m) * stretchFactor
-                    val sy = lerpFloat(1f, expandScaleY, m) / sqrt(stretchFactor)
-                    val wPx = (baseWidthPx * sx).coerceAtLeast(4f)
-                    val hPx = (baseHeightPx * sy).coerceAtLeast(4f)
-                    val lensLeft = centerXProvider() - wPx * 0.5f
-                    val lensTop = centerYProvider() - hPx * 0.5f
+                    ),
+                    cornerRadius = cr
+                )
 
-                    if (useAgsl && agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        // 1. Fill surrounding bleed area outside bar bounds with live page backdrop or surface color
-                        runCatching {
-                            if (pageBackdropLayer != null) {
-                                val barRoot = barRootOffsetProvider()
-                                val pageRoot = pageBackdropRootOffsetProvider()
-                                val pageDeltaX = (barRoot.x + lensLeft) - pageRoot.x
-                                val pageDeltaY = (barRoot.y + lensTop) - pageRoot.y
-                                translate(left = -pageDeltaX, top = -pageDeltaY) {
-                                    drawLayer(pageBackdropLayer)
-                                }
-                            } else if (surroundingColor != Color.Transparent) {
-                                drawRect(surroundingColor)
-                            }
-                            // 2. Draw freshly recorded composited bar (surface + border + unselected & active-clipped icons/labels)
-                            translate(left = -lensLeft, top = -lensTop) {
-                                drawLayer(barCompositeLayer)
-                            }
+                // 2. Subtle chromatic prism refraction bevel (cyan/violet/warm amber Fresnel edge glints)
+                val prismInset = 2.6.dp.toPx()
+                val prismW = (size.width - prismInset * 2f).coerceAtLeast(2f)
+                val prismH = (size.height - prismInset * 2f).coerceAtLeast(2f)
+                val prismR = (cRadius - prismInset).coerceAtLeast(1f)
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFF64D2FF).copy(alpha = 0.24f * m),
+                                Color.White.copy(alpha = 0.08f * m),
+                                Color(0xFFBF5AF2).copy(alpha = 0.18f * m),
+                                Color(0xFFFF9F0A).copy(alpha = 0.14f * m)
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFF38BDF8).copy(alpha = 0.20f * m),
+                                Color.White.copy(alpha = 0.35f * m),
+                                Color(0xFFA855F7).copy(alpha = 0.14f * m),
+                                Color(0xFFFB923C).copy(alpha = 0.14f * m)
+                            )
+                        },
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height)
+                    ),
+                    topLeft = Offset(prismInset, prismInset),
+                    size = androidx.compose.ui.geometry.Size(prismW, prismH),
+                    cornerRadius = CornerRadius(prismR, prismR),
+                    style = Stroke(width = 2.2.dp.toPx())
+                )
+
+                // 3. Inner bright specular highlight contour (Apple's double-contour glass rim)
+                val innerInset = 1.55.dp.toPx()
+                val innerW = (size.width - innerInset * 2f).coerceAtLeast(2f)
+                val innerH = (size.height - innerInset * 2f).coerceAtLeast(2f)
+                val innerR = (cRadius - innerInset).coerceAtLeast(1f)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.34f * m),
+                                Color.White.copy(alpha = 0.05f * m),
+                                Color.White.copy(alpha = 0.20f * m)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.94f * m),
+                                Color.White.copy(alpha = 0.24f * m),
+                                Color.White.copy(alpha = 0.72f * m)
+                            )
                         }
-                    } else {
-                        // Android 8–12 (API 26–32) crystal glass dome fill (keeps underlying text sharp & clear)
-                        val cRadius = fixedCornerPx?.coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                            ?: (minOf(size.width, size.height) * 0.5f)
-                        val cr = CornerRadius(cRadius, cRadius)
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                if (isDark) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.20f * m),
-                                        Color.White.copy(alpha = 0.04f * m),
-                                        Color.White.copy(alpha = 0.12f * m)
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.30f * m),
-                                        Color.White.copy(alpha = 0.05f * m),
-                                        Color.White.copy(alpha = 0.20f * m)
-                                    )
-                                }
-                            ),
-                            cornerRadius = cr
-                        )
-                    }
-                }
-        )
+                    ),
+                    topLeft = Offset(innerInset, innerInset),
+                    size = androidx.compose.ui.geometry.Size(innerW, innerH),
+                    cornerRadius = CornerRadius(innerR, innerR),
+                    style = Stroke(width = 1.1.dp.toPx())
+                )
 
-        // Layer 2: Crisp un-refracted 360° Apple glass outer rim + bright inner specular bevel contour
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawBehind {
-                    val m = morphProvider().coerceIn(0f, 1f)
-                    if (m <= 0.005f) return@drawBehind
-                    val cRadius = fixedCornerPx?.coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                        ?: (minOf(size.width, size.height) * 0.5f)
-
-                    // Inner bright specular highlight contour (inset inside outer border for double-contour glass look)
-                    val innerInset = 1.7.dp.toPx()
-                    val innerW = (size.width - innerInset * 2f).coerceAtLeast(2f)
-                    val innerH = (size.height - innerInset * 2f).coerceAtLeast(2f)
-                    val innerR = (cRadius - innerInset).coerceAtLeast(1f)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.26f * m),
-                                    Color.White.copy(alpha = 0.04f * m),
-                                    Color.White.copy(alpha = 0.16f * m)
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = 0.90f * m),
-                                    Color.White.copy(alpha = 0.22f * m),
-                                    Color.White.copy(alpha = 0.65f * m)
-                                )
-                            }
-                        ),
-                        topLeft = Offset(innerInset, innerInset),
-                        size = androidx.compose.ui.geometry.Size(innerW, innerH),
-                        cornerRadius = CornerRadius(innerR, innerR),
-                        style = Stroke(width = 1.05.dp.toPx())
-                    )
-
-                    // Outermost crisp 360° glass border (refined translucent silver in light mode so prism gleams cleanly)
-                    val strokeW = 0.9.dp.toPx()
-                    val inset = strokeW * 0.5f
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.54f * m),
-                                    Color.White.copy(alpha = 0.22f * m),
-                                    Color.White.copy(alpha = 0.36f * m)
-                                )
-                            } else {
-                                listOf(
-                                    Color.Black.copy(alpha = 0.14f * m),
-                                    Color.Black.copy(alpha = 0.10f * m),
-                                    Color.Black.copy(alpha = 0.21f * m)
-                                )
-                            }
-                        ),
-                        topLeft = Offset(inset, inset),
-                        size = androidx.compose.ui.geometry.Size(
-                            (size.width - strokeW).coerceAtLeast(2f),
-                            (size.height - strokeW).coerceAtLeast(2f)
-                        ),
-                        cornerRadius = CornerRadius(
-                            (cRadius - inset).coerceAtLeast(1f),
-                            (cRadius - inset).coerceAtLeast(1f)
-                        ),
-                        style = Stroke(width = strokeW)
-                    )
-                }
-        )
-    }
+                // 4. Outermost crisp 360° glass hairline border
+                val strokeW = 0.9.dp.toPx()
+                val inset = strokeW * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.56f * m),
+                                Color.White.copy(alpha = 0.22f * m),
+                                Color.White.copy(alpha = 0.38f * m)
+                            )
+                        } else {
+                            listOf(
+                                Color.Black.copy(alpha = 0.14f * m),
+                                Color.Black.copy(alpha = 0.10f * m),
+                                Color.Black.copy(alpha = 0.22f * m)
+                            )
+                        }
+                    ),
+                    topLeft = Offset(inset, inset),
+                    size = androidx.compose.ui.geometry.Size(
+                        (size.width - strokeW).coerceAtLeast(2f),
+                        (size.height - strokeW).coerceAtLeast(2f)
+                    ),
+                    cornerRadius = CornerRadius(
+                        (cRadius - inset).coerceAtLeast(1f),
+                        (cRadius - inset).coerceAtLeast(1f)
+                    ),
+                    style = Stroke(width = strokeW)
+                )
+            }
+    )
 }
 
 /**
@@ -1704,7 +1634,6 @@ fun LiquidGlassSegmentedControl(
         var isDragging by remember { mutableStateOf(false) }
         var hoverIndex by remember { mutableIntStateOf(safeSelected) }
         val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 4.dp)
-        val segCompositeLayer = rememberGraphicsLayer()
         val isDropletActive by remember {
             derivedStateOf { liquidGlass && physics.morph.value > 0.005f }
         }
@@ -1821,24 +1750,9 @@ fun LiquidGlassSegmentedControl(
                     }
                 }
         ) {
-            // Composited track + resting pill + unselected & active-clipped labels
-            // Single drawContent() per frame (official Compose GraphicsLayer.record pattern)
+            // Direct foreground track + resting pill + unselected & optically magnified active labels
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        if (isDropletActive && LiquidGlassSupport.isAgslSupported && size.width >= 1f && size.height >= 1f) {
-                            val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
-                                physics.morph.value + physics.jellyStretch.value
-                            if (frameTick.isNaN()) return@drawWithContent
-                            segCompositeLayer.record {
-                                this@drawWithContent.drawContent()
-                            }
-                            drawLayer(segCompositeLayer)
-                        } else {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
+                modifier = Modifier.fillMaxSize()
             ) {
                 // Track surface (clipped only to itself, never clipping the droplet overlay!)
                 Box(
@@ -1922,7 +1836,14 @@ fun LiquidGlassSegmentedControl(
                                 )
                             }
                             clipPath(clip) {
-                                this@drawWithContent.drawContent()
+                                val mag = lerpFloat(1f, 1.06f, m)
+                                if (mag > 1.001f) {
+                                    scale(scaleX = mag, scaleY = mag, pivot = Offset(cx, cy)) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    this@drawWithContent.drawContent()
+                                }
                             }
                         },
                     verticalAlignment = Alignment.CenterVertically
@@ -1950,7 +1871,6 @@ fun LiquidGlassSegmentedControl(
             // Overflowing iOS 26 Crystal Liquid Glass Droplet Overlay (ON TOP of text!)
             if (isDropletActive) {
                 LiquidGlassDropletOverlay(
-                    barCompositeLayer = segCompositeLayer,
                     liquidGlassEnabled = liquidGlass,
                     morphProvider = { physics.morph.value },
                     jellyStretchProvider = { physics.jellyStretch.value },
@@ -1960,12 +1880,7 @@ fun LiquidGlassSegmentedControl(
                     baseHeightPx = innerHeightPx,
                     expandScaleX = 1.05f,
                     expandScaleY = 1.18f,
-                    cornerRadiusDp = if (cornerRadius >= 50.dp) null else pillCorner,
-                    surroundingColor = effectiveSurrounding,
-                    refractionHeightDp = 11.dp,
-                    refractionAmountDp = 20.dp,
-                    dispersionDp = 3.5.dp,
-                    centerMagnify = 1.05f
+                    cornerRadiusDp = if (cornerRadius >= 50.dp) null else pillCorner
                 )
             }
         }
@@ -1997,11 +1912,8 @@ private fun RealLensBlurBackdrop(
     val dispersionPx = with(density) { dispersionDp.toPx() }
     val rimPx = with(density) { 1.1.dp.toPx() }
 
-    val shader = remember {
-        runCatching { RuntimeShader(LIQUID_GLASS_LENS_AGSL) }.getOrNull()
-    }
+    // Construct a fresh RuntimeShader per unique key so RenderThread never races with setFloatUniform!
     val renderEffect = remember(
-        shader,
         size,
         radiusPx,
         blurRadiusPx,
@@ -2014,8 +1926,9 @@ private fun RealLensBlurBackdrop(
         highlightStrength,
         rimPx
     ) {
-        if (shader == null || size.width <= 1 || size.height <= 1) return@remember null
+        if (size.width <= 1 || size.height <= 1) return@remember null
         runCatching {
+            val shader = RuntimeShader(LIQUID_GLASS_LENS_AGSL)
             shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
             shader.setFloatUniform("cornerRadius", radiusPx)
             shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
