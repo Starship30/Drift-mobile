@@ -229,6 +229,45 @@ fun DriftScheduleScreen(
     var showPartnerMenu by remember { mutableStateOf(false) }
     var partnerMenuAnchorTopRight by remember { mutableStateOf(Offset.Zero) }
     val partnerMenuMorph = remember { Animatable(0f) }
+    val rootContext = LocalContext.current
+    var pendingCrashLog by remember {
+        mutableStateOf(MainActivity.consumeLastCrashLog(rootContext.applicationContext))
+    }
+
+    // Show captured crash stack trace from any previous unexpected exit so we can diagnose instantly
+    val crashText = pendingCrashLog
+    if (crashText != null) {
+        AlertDialog(
+            onDismissRequest = { pendingCrashLog = null },
+            containerColor = palette.solidCard,
+            title = { Text("上次异常退出日志", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = {
+                Text(
+                    text = crashText.take(1500),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = palette.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    runCatching {
+                        val cm = rootContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Drift Crash Log", crashText))
+                    }
+                    activeToastMessage = "已复制崩溃日志到剪贴板"
+                    pendingCrashLog = null
+                }) {
+                    Text("复制日志")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCrashLog = null }) {
+                    Text("关闭", color = palette.textSecondary)
+                }
+            }
+        )
+    }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomBarInsetDp = with(density) {
@@ -403,7 +442,7 @@ fun DriftScheduleScreen(
                         }
                     }
                     .drawWithContent {
-                        if (state.liquidGlassEnabled && LiquidGlassSupport.isAgslSupported) {
+                        if (state.liquidGlassEnabled && LiquidGlassSupport.isAgslSupported && size.width >= 1f && size.height >= 1f) {
                             tabBackdropLayer.record {
                                 drawRect(palette.background)
                                 this@drawWithContent.drawContent()
@@ -689,7 +728,8 @@ fun DriftScheduleScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawWithContent {
-                                    if (isDropletActive) {
+                                    // Single drawContent() per frame (official Compose GraphicsLayer.record pattern)
+                                    if (isDropletActive && LiquidGlassSupport.isAgslSupported && size.width >= 1f && size.height >= 1f) {
                                         val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
                                             physics.morph.value + physics.jellyStretch.value
                                         if (frameTick.isNaN()) return@drawWithContent
@@ -705,8 +745,10 @@ fun DriftScheduleScreen(
                                             )
                                             this@drawWithContent.drawContent()
                                         }
+                                        drawLayer(barCompositeLayer)
+                                    } else {
+                                        this@drawWithContent.drawContent()
                                     }
-                                    this@drawWithContent.drawContent()
                                 }
                         ) {
                             // Resting flat soft-gray pill (matches iOS 26 idle state; fades out as crystal droplet inflates)

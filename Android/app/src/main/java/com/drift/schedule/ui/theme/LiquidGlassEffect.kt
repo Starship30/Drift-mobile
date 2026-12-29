@@ -515,7 +515,7 @@ fun LiquidGlassDropletOverlay(
 
     val agslShader = remember(useAgsl) {
         if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            RuntimeShader(LIQUID_GLASS_DROPLET_AGSL)
+            runCatching { RuntimeShader(LIQUID_GLASS_DROPLET_AGSL) }.getOrNull()
         } else {
             null
         }
@@ -590,9 +590,11 @@ fun LiquidGlassDropletOverlay(
                             cachedEffectKey[1] = qH
                             cachedEffectKey[2] = qM
                             cachedEffectKey[3] = darkFlag
-                            cachedComposeEffect[0] = RenderEffect
-                                .createRuntimeShaderEffect(agslShader, "content")
-                                .asComposeRenderEffect()
+                            cachedComposeEffect[0] = runCatching {
+                                RenderEffect
+                                    .createRuntimeShaderEffect(agslShader, "content")
+                                    .asComposeRenderEffect()
+                            }.getOrNull()
                         }
                         renderEffect = cachedComposeEffect[0]
                     } else {
@@ -612,22 +614,24 @@ fun LiquidGlassDropletOverlay(
                     val lensLeft = centerXProvider() - wPx * 0.5f
                     val lensTop = centerYProvider() - hPx * 0.5f
 
-                    if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (useAgsl && agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         // 1. Fill surrounding bleed area outside bar bounds with live page backdrop or surface color
-                        if (pageBackdropLayer != null) {
-                            val barRoot = barRootOffsetProvider()
-                            val pageRoot = pageBackdropRootOffsetProvider()
-                            val pageDeltaX = (barRoot.x + lensLeft) - pageRoot.x
-                            val pageDeltaY = (barRoot.y + lensTop) - pageRoot.y
-                            translate(left = -pageDeltaX, top = -pageDeltaY) {
-                                drawLayer(pageBackdropLayer)
+                        runCatching {
+                            if (pageBackdropLayer != null) {
+                                val barRoot = barRootOffsetProvider()
+                                val pageRoot = pageBackdropRootOffsetProvider()
+                                val pageDeltaX = (barRoot.x + lensLeft) - pageRoot.x
+                                val pageDeltaY = (barRoot.y + lensTop) - pageRoot.y
+                                translate(left = -pageDeltaX, top = -pageDeltaY) {
+                                    drawLayer(pageBackdropLayer)
+                                }
+                            } else if (surroundingColor != Color.Transparent) {
+                                drawRect(surroundingColor)
                             }
-                        } else if (surroundingColor != Color.Transparent) {
-                            drawRect(surroundingColor)
-                        }
-                        // 2. Draw freshly recorded composited bar (surface + border + unselected & active-clipped icons/labels)
-                        translate(left = -lensLeft, top = -lensTop) {
-                            drawLayer(barCompositeLayer)
+                            // 2. Draw freshly recorded composited bar (surface + border + unselected & active-clipped icons/labels)
+                            translate(left = -lensLeft, top = -lensTop) {
+                                drawLayer(barCompositeLayer)
+                            }
                         }
                     } else {
                         // Android 8–12 (API 26–32) crystal glass dome fill (keeps underlying text sharp & clear)
@@ -1818,20 +1822,22 @@ fun LiquidGlassSegmentedControl(
                 }
         ) {
             // Composited track + resting pill + unselected & active-clipped labels
+            // Single drawContent() per frame (official Compose GraphicsLayer.record pattern)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        if (isDropletActive) {
-                            // Subscribe directly to animated state so segCompositeLayer refreshes every frame during fast drag
+                        if (isDropletActive && LiquidGlassSupport.isAgslSupported && size.width >= 1f && size.height >= 1f) {
                             val frameTick = indicatorOffsetPx.value + physics.overscrollPx.value +
                                 physics.morph.value + physics.jellyStretch.value
                             if (frameTick.isNaN()) return@drawWithContent
                             segCompositeLayer.record {
                                 this@drawWithContent.drawContent()
                             }
+                            drawLayer(segCompositeLayer)
+                        } else {
+                            this@drawWithContent.drawContent()
                         }
-                        this@drawWithContent.drawContent()
                     }
             ) {
                 // Track surface (clipped only to itself, never clipping the droplet overlay!)
@@ -1991,8 +1997,11 @@ private fun RealLensBlurBackdrop(
     val dispersionPx = with(density) { dispersionDp.toPx() }
     val rimPx = with(density) { 1.1.dp.toPx() }
 
-    val shader = remember { RuntimeShader(LIQUID_GLASS_LENS_AGSL) }
+    val shader = remember {
+        runCatching { RuntimeShader(LIQUID_GLASS_LENS_AGSL) }.getOrNull()
+    }
     val renderEffect = remember(
+        shader,
         size,
         radiusPx,
         blurRadiusPx,
@@ -2005,28 +2014,31 @@ private fun RealLensBlurBackdrop(
         highlightStrength,
         rimPx
     ) {
-        shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
-        shader.setFloatUniform("cornerRadius", radiusPx)
-        shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-        shader.setFloatUniform("refractionHeight", refractHeightPx)
-        shader.setFloatUniform("refractionAmount", refractAmountPx)
-        shader.setFloatUniform("dispersionPx", dispersionPx)
-        shader.setFloatUniform("centerMagnify", centerMagnify)
-        shader.setFloatUniform("vibrancySat", vibrancySat)
-        shader.setFloatUniform("highlightStrength", highlightStrength)
-        shader.setFloatUniform("rimPx", rimPx)
-        val refract = RenderEffect.createRuntimeShaderEffect(shader, "content")
-        val chained = if (blurRadiusPx > 0.5f) {
-            val blur = RenderEffect.createBlurEffect(
-                blurRadiusPx,
-                blurRadiusPx,
-                Shader.TileMode.CLAMP
-            )
-            RenderEffect.createChainEffect(refract, blur)
-        } else {
-            refract
-        }
-        chained.asComposeRenderEffect()
+        if (shader == null || size.width <= 1 || size.height <= 1) return@remember null
+        runCatching {
+            shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
+            shader.setFloatUniform("cornerRadius", radiusPx)
+            shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
+            shader.setFloatUniform("refractionHeight", refractHeightPx)
+            shader.setFloatUniform("refractionAmount", refractAmountPx)
+            shader.setFloatUniform("dispersionPx", dispersionPx)
+            shader.setFloatUniform("centerMagnify", centerMagnify)
+            shader.setFloatUniform("vibrancySat", vibrancySat)
+            shader.setFloatUniform("highlightStrength", highlightStrength)
+            shader.setFloatUniform("rimPx", rimPx)
+            val refract = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            val chained = if (blurRadiusPx > 0.5f) {
+                val blur = RenderEffect.createBlurEffect(
+                    blurRadiusPx,
+                    blurRadiusPx,
+                    Shader.TileMode.CLAMP
+                )
+                RenderEffect.createChainEffect(refract, blur)
+            } else {
+                refract
+            }
+            chained.asComposeRenderEffect()
+        }.getOrNull()
     }
 
     Box(
@@ -2036,9 +2048,11 @@ private fun RealLensBlurBackdrop(
                 clip = true
             }
             .drawBehind {
-                val rel = relativeOffsetProvider()
-                translate(left = -rel.x, top = -rel.y) {
-                    drawLayer(backdropLayer)
+                runCatching {
+                    val rel = relativeOffsetProvider()
+                    translate(left = -rel.x, top = -rel.y) {
+                        drawLayer(backdropLayer)
+                    }
                 }
             }
     )

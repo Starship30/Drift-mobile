@@ -18,12 +18,14 @@ import com.drift.schedule.ui.DriftScheduleScreen
 import com.drift.schedule.ui.NavTabRequest
 import com.drift.schedule.ui.ScheduleViewModel
 import com.drift.schedule.ui.theme.DriftScheduleTheme
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private var navRequest by mutableStateOf<NavTabRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashTrap(applicationContext)
         super.onCreate(savedInstanceState)
         requestHighestRefreshRate()
         enableEdgeToEdge()
@@ -72,6 +74,39 @@ class MainActivity : ComponentActivity() {
         const val TAB_LIFE = "life"
         const val TAB_ACADEMIC = "academic"
         const val TAB_SETTINGS = "settings"
+        private const val CRASH_LOG_FILE = "last_crash_log.txt"
+        @Volatile
+        private var crashTrapInstalled = false
+
+        fun installCrashTrap(appContext: Context) {
+            if (crashTrapInstalled) return
+            crashTrapInstalled = true
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                runCatching {
+                    val header = buildString {
+                        appendLine("App: Drift v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                        appendLine("Thread: ${thread.name}")
+                        appendLine("Error: ${throwable.javaClass.name}: ${throwable.message}")
+                        appendLine()
+                        append(throwable.stackTraceToString().take(4000))
+                    }
+                    File(appContext.filesDir, CRASH_LOG_FILE).writeText(header, Charsets.UTF_8)
+                }
+                prev?.uncaughtException(thread, throwable)
+            }
+        }
+
+        fun consumeLastCrashLog(appContext: Context): String? {
+            return runCatching {
+                val f = File(appContext.filesDir, CRASH_LOG_FILE)
+                if (!f.exists()) return null
+                val text = f.readText(Charsets.UTF_8).trim()
+                f.delete()
+                text.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+        }
 
         fun createOpenTabIntent(
             context: Context,
