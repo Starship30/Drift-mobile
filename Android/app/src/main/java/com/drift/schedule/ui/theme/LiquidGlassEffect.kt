@@ -160,7 +160,8 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         // Subtle optical background magnification inside the glass capsule + strong convex rim distortion
         float2 centerCoord = halfSize + p / max(centerMagnify, 0.5);
         float2 refractVec = normal * (domeSlope * refractionAmount);
-        float2 dispVec = normal * (pow(domeSlope, 1.30) * dispersionPx);
+        float safeDome = max(domeSlope, 0.0001);
+        float2 dispVec = normal * (pow(safeDome, 1.30) * dispersionPx * step(0.001, domeSlope));
 
         float2 maxCoord = size - float2(1.0);
         float2 baseCoord = centerCoord - refractVec;
@@ -179,15 +180,16 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
         rgb = mix(half3(luma), rgb, half(vibrancySat));
 
-        // Optical meniscus bevel sheen & directional Fresnel specular arc
+        // Optical meniscus bevel sheen & directional Fresnel specular arc (NaN-safe pow bases for all GPUs)
         float topLeft = clamp(dot(normal, normalize(float2(-0.55, -0.83))), 0.0, 1.0);
         float bottomRight = clamp(dot(normal, normalize(float2(0.55, 0.83))), 0.0, 1.0);
-        float fresnel = pow(u, 2.6);
+        float fresnel = pow(max(u, 0.0001), 2.6) * step(0.001, u);
         float bevelSheen = fresnel * (0.045 + 0.11 * topLeft + 0.065 * bottomRight) * (isDark > 0.5 ? 0.80 : 1.12);
 
         // Crisp directional specular rim arc (strictly ascending smoothstep edges for all GPUs)
         float rimMask = 1.0 - smoothstep(0.0, rimPx * 1.45, abs(dist + rimPx * 0.55));
-        float rimArc = 0.18 + 0.76 * pow(topLeft, 1.7) + 0.42 * pow(bottomRight, 1.9);
+        float rimArc = 0.18 + 0.76 * pow(max(topLeft, 0.0001), 1.7) * step(0.001, topLeft)
+            + 0.42 * pow(max(bottomRight, 0.0001), 1.9) * step(0.001, bottomRight);
         float specular = rimMask * rimArc * highlightStrength;
 
         // Subtle luminous lift in light mode so glass stays bright and crystal clear
@@ -255,8 +257,8 @@ private const val LIQUID_GLASS_DROPLET_AGSL = """
         float2 centerCoord = halfSize + p / max(effMag, 0.5);
         float2 refractVec = normal * (domeSlope * refractionAmount * morph);
 
-        // Prismatic RGB chromatic aberration along curved glass bevel (vivid rainbow fringe like iOS 26)
-        float dispCurve = pow(domeSlope, 1.22) * dispersionPx * morph;
+        // Prismatic RGB chromatic aberration along curved glass bevel (NaN-safe pow for Adreno/Mali GPUs)
+        float dispCurve = pow(max(domeSlope, 0.0001), 1.22) * step(0.001, domeSlope) * dispersionPx * morph;
         float2 dispVec = normal * dispCurve;
 
         float2 maxCoord = size - float2(1.0);
@@ -286,18 +288,19 @@ private const val LIQUID_GLASS_DROPLET_AGSL = """
         float innerBevelMask = 1.0 - smoothstep(0.0, rimPx * 2.2, abs(dist + rimPx * 2.4));
         float thicknessShade = innerBevelMask * (isDark > 0.5 ? 0.015 : (0.032 + 0.045 * bottomEdge)) * morph;
 
-        // Soft Fresnel bevel sheen strictly inside the outer border
+        // Soft Fresnel bevel sheen strictly inside the outer border (NaN-safe pow)
         float innerEdgeFade = smoothstep(rimPx * 0.8, rimPx * 2.2, -dist);
-        float fresnel = pow(u, 3.0) * innerEdgeFade;
+        float fresnel = pow(max(u, 0.0001), 3.0) * step(0.001, u) * innerEdgeFade;
         float bevelSheen = fresnel * (0.03 + 0.12 * topLeft + 0.07 * bottomRight) * (isDark > 0.5 ? 0.90 : 0.85) * morph;
 
         // Inner specular arc (inset ~1.8*rimPx from outer edge so it forms Apple's double-contour glass rim)
         float innerRimMask = 1.0 - smoothstep(0.0, rimPx * 1.4, abs(dist + rimPx * 2.0));
-        float rimArc = 0.16 + 0.72 * pow(topLeft, 1.6) + 0.36 * pow(bottomRight, 1.8) + 0.14 * topEdge;
+        float rimArc = 0.16 + 0.72 * pow(max(topLeft, 0.0001), 1.6) * step(0.001, topLeft)
+            + 0.36 * pow(max(bottomRight, 0.0001), 1.8) * step(0.001, bottomRight) + 0.14 * topEdge;
         float specular = innerRimMask * rimArc * highlightStrength * morph;
 
         // Subtle chromatic caustic glint on grazing inner rim
-        float causticMask = innerRimMask * pow(u, 1.8) * morph * 0.045;
+        float causticMask = innerRimMask * (u * u) * morph * 0.045;
         half3 causticTint = half3(
             half(causticMask * bottomRight),
             half(causticMask * 0.25),
@@ -517,6 +520,8 @@ fun LiquidGlassDropletOverlay(
             null
         }
     }
+    val cachedEffectKey = remember { floatArrayOf(-1f, -1f, -1f, -1f) } // [w, h, qMorph, isDark]
+    val cachedComposeEffect = remember { arrayOfNulls<androidx.compose.ui.graphics.RenderEffect>(1) }
 
     Box(
         modifier = Modifier
@@ -559,21 +564,37 @@ fun LiquidGlassDropletOverlay(
                     shape = dropletShape
                     clip = true
                     if (useAgsl && agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && w > 2f && h > 2f && m > 0.005f) {
-                        val cRadius = fixedCornerPx?.coerceAtMost(minOf(w, h) * 0.5f) ?: (minOf(w, h) * 0.5f)
-                        agslShader.setFloatUniform("resolution", w, h)
-                        agslShader.setFloatUniform("cornerRadius", cRadius)
-                        agslShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-                        agslShader.setFloatUniform("morph", m)
-                        agslShader.setFloatUniform("refractionHeight", refractHeightPx)
-                        agslShader.setFloatUniform("refractionAmount", refractAmountPx)
-                        agslShader.setFloatUniform("dispersionPx", dispersionPx)
-                        agslShader.setFloatUniform("centerMagnify", centerMagnify)
-                        agslShader.setFloatUniform("vibrancySat", if (isDark) 1.50f else 1.44f)
-                        agslShader.setFloatUniform("highlightStrength", if (isDark) 0.54f else 0.52f)
-                        agslShader.setFloatUniform("rimPx", rimPx)
-                        renderEffect = RenderEffect
-                            .createRuntimeShaderEffect(agslShader, "content")
-                            .asComposeRenderEffect()
+                        val qW = w.roundToInt().toFloat()
+                        val qH = h.roundToInt().toFloat()
+                        val qM = (m * 50f).roundToInt() / 50f
+                        val darkFlag = if (isDark) 1f else 0f
+                        if (cachedComposeEffect[0] == null ||
+                            cachedEffectKey[0] != qW ||
+                            cachedEffectKey[1] != qH ||
+                            cachedEffectKey[2] != qM ||
+                            cachedEffectKey[3] != darkFlag
+                        ) {
+                            val cRadius = fixedCornerPx?.coerceAtMost(minOf(w, h) * 0.5f) ?: (minOf(w, h) * 0.5f)
+                            agslShader.setFloatUniform("resolution", w, h)
+                            agslShader.setFloatUniform("cornerRadius", cRadius)
+                            agslShader.setFloatUniform("isDark", darkFlag)
+                            agslShader.setFloatUniform("morph", m)
+                            agslShader.setFloatUniform("refractionHeight", refractHeightPx)
+                            agslShader.setFloatUniform("refractionAmount", refractAmountPx)
+                            agslShader.setFloatUniform("dispersionPx", dispersionPx)
+                            agslShader.setFloatUniform("centerMagnify", centerMagnify)
+                            agslShader.setFloatUniform("vibrancySat", if (isDark) 1.50f else 1.44f)
+                            agslShader.setFloatUniform("highlightStrength", if (isDark) 0.54f else 0.52f)
+                            agslShader.setFloatUniform("rimPx", rimPx)
+                            cachedEffectKey[0] = qW
+                            cachedEffectKey[1] = qH
+                            cachedEffectKey[2] = qM
+                            cachedEffectKey[3] = darkFlag
+                            cachedComposeEffect[0] = RenderEffect
+                                .createRuntimeShaderEffect(agslShader, "content")
+                                .asComposeRenderEffect()
+                        }
+                        renderEffect = cachedComposeEffect[0]
                     } else {
                         renderEffect = null
                     }
@@ -1014,10 +1035,10 @@ fun LiquidGlassPopoverMenu(
         }
     }
 
-    val isVisible by remember {
-        derivedStateOf { expanded || morphAnim.value > 0.008f }
+    val isMorphing by remember {
+        derivedStateOf { morphAnim.value > 0.008f }
     }
-    if (!isVisible) return
+    if (!expanded && !isMorphing) return
 
     BackHandler(enabled = expanded) {
         onDismiss()
@@ -1095,7 +1116,10 @@ fun LiquidGlassPopoverMenu(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { coords ->
-                    hostRootOffset = coords.positionInRoot()
+                    val pos = coords.positionInRoot()
+                    if ((pos - hostRootOffset).getDistanceSquared() > 1f) {
+                        hostRootOffset = pos
+                    }
                 }
                 .pointerInput(expanded) {
                     if (expanded) {
@@ -1110,8 +1134,13 @@ fun LiquidGlassPopoverMenu(
                 .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
                 .width(menuWidth)
                 .onGloballyPositioned { coords ->
-                    menuRootOffset = coords.positionInRoot()
-                    menuSize = coords.size
+                    val pos = coords.positionInRoot()
+                    if ((pos - menuRootOffset).getDistanceSquared() > 1f) {
+                        menuRootOffset = pos
+                    }
+                    if (coords.size != menuSize) {
+                        menuSize = coords.size
+                    }
                 }
                 .graphicsLayer {
                     val m = morphAnim.value.coerceIn(0f, 1f)
@@ -1132,7 +1161,7 @@ fun LiquidGlassPopoverMenu(
             if (useRealGlass && menuSize.width > 0 && menuSize.height > 0) {
                 RealLensBlurBackdrop(
                     backdropLayer = backdropLayer,
-                    relativeOffset = menuRootOffset - backdropRootOffset,
+                    relativeOffsetProvider = { menuRootOffset - backdropRootOffset },
                     size = menuSize,
                     cornerRadius = 24.dp,
                     isDark = palette.isDark,
@@ -1353,12 +1382,13 @@ fun FloatingGlassBar(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 31.dp,
     shape: Shape = RoundedCornerShape(cornerRadius),
+    unscaledRootOffsetProvider: (() -> Offset)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalGlassPalette.current
     val useRealGlass = liquidGlassEnabled && LiquidGlassSupport.isAgslSupported
 
-    var barRootOffset by remember { mutableStateOf(Offset.Zero) }
+    var measuredRootOffset by remember { mutableStateOf(Offset.Zero) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Crystal-clear iOS 26 glass veil (light translucent tint so magnified & warped page content shines clearly)
@@ -1405,15 +1435,25 @@ fun FloatingGlassBar(
                 spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.11f)
             )
             .onGloballyPositioned { coords ->
-                barRootOffset = coords.positionInRoot()
-                barSize = coords.size
+                if (unscaledRootOffsetProvider == null) {
+                    val pos = coords.positionInRoot()
+                    if ((pos - measuredRootOffset).getDistanceSquared() > 1f) {
+                        measuredRootOffset = pos
+                    }
+                }
+                if (coords.size != barSize) {
+                    barSize = coords.size
+                }
             }
             .clip(shape)
     ) {
         if (useRealGlass && barSize.width > 0 && barSize.height > 0) {
             RealLensBlurBackdrop(
                 backdropLayer = backdropLayer,
-                relativeOffset = barRootOffset - backdropRootOffset,
+                relativeOffsetProvider = {
+                    val rootPos = unscaledRootOffsetProvider?.invoke() ?: measuredRootOffset
+                    rootPos - backdropRootOffset
+                },
                 size = barSize,
                 cornerRadius = cornerRadius,
                 isDark = palette.isDark,
@@ -1575,7 +1615,7 @@ fun LiquidGlassLensPill(
         if (useAgslLens && pillSize.width > 0 && pillSize.height > 0 && backdropLayer != null) {
             RealLensBlurBackdrop(
                 backdropLayer = backdropLayer,
-                relativeOffset = relativeOffset,
+                relativeOffsetProvider = { relativeOffset },
                 size = pillSize,
                 cornerRadius = cornerRadius,
                 isDark = palette.isDark,
@@ -1930,7 +1970,7 @@ fun LiquidGlassSegmentedControl(
 @Composable
 private fun RealLensBlurBackdrop(
     backdropLayer: GraphicsLayer,
-    relativeOffset: Offset,
+    relativeOffsetProvider: () -> Offset,
     size: IntSize,
     cornerRadius: Dp,
     isDark: Boolean,
@@ -1996,7 +2036,8 @@ private fun RealLensBlurBackdrop(
                 clip = true
             }
             .drawBehind {
-                translate(left = -relativeOffset.x, top = -relativeOffset.y) {
+                val rel = relativeOffsetProvider()
+                translate(left = -rel.x, top = -rel.y) {
                     drawLayer(backdropLayer)
                 }
             }

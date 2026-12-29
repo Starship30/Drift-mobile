@@ -397,7 +397,10 @@ fun DriftScheduleScreen(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .onGloballyPositioned { coords ->
-                        tabBackdropRootOffset = coords.positionInRoot()
+                        val pos = coords.positionInRoot()
+                        if ((pos - tabBackdropRootOffset).getDistanceSquared() > 1f) {
+                            tabBackdropRootOffset = pos
+                        }
                     }
                     .drawWithContent {
                         if (state.liquidGlassEnabled && LiquidGlassSupport.isAgslSupported) {
@@ -424,7 +427,9 @@ fun DriftScheduleScreen(
                             bottomContentPadding = bottomBarInsetDp,
                             partnerMenuMorphProvider = { partnerMenuMorph.value },
                             onPartnerAnchorPositioned = { topRightInRoot ->
-                                partnerMenuAnchorTopRight = topRightInRoot
+                                if ((topRightInRoot - partnerMenuAnchorTopRight).getDistanceSquared() > 1f) {
+                                    partnerMenuAnchorTopRight = topRightInRoot
+                                }
                             },
                             onOpenPartnerMenu = { showPartnerMenu = true },
                             onOpenAccountSettings = { currentTab = DriftTab.SETTINGS },
@@ -505,7 +510,10 @@ fun DriftScheduleScreen(
                         .fillMaxWidth()
                         .height(barHeightDp)
                         .onGloballyPositioned { coords ->
-                            barRootOffset = coords.positionInRoot()
+                            val pos = coords.positionInRoot()
+                            if ((pos - barRootOffset).getDistanceSquared() > 1f) {
+                                barRootOffset = pos
+                            }
                         }
                         .graphicsLayer {
                             val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
@@ -527,6 +535,7 @@ fun DriftScheduleScreen(
                     val indicatorOffsetPx = remember { Animatable(selectedTabIndex * tabWidthPx) }
                     var isDragging by remember { mutableStateOf(false) }
                     var hoverIndex by remember { mutableIntStateOf(selectedTabIndex) }
+                    val latestCurrentTab by rememberUpdatedState(currentTab)
 
                     // Keep indicator synchronized on external/programmatic tab changes or width resize
                     LaunchedEffect(selectedTabIndex, tabWidthPx) {
@@ -555,101 +564,111 @@ fun DriftScheduleScreen(
                                     var totalDragX = 0f
                                     var unclampedX = indicatorOffsetPx.value
                                     var lastTimeMs = down.uptimeMillis
+                                    var completedNormally = false
 
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: break
 
-                                        if (!change.pressed) {
-                                            change.consume()
-                                            break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+
+                                            val dx = change.positionChange().x
+                                            val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                            lastTimeMs = change.uptimeMillis
+                                            totalDragX += dx
+
+                                            if (!hasDragged && abs(totalDragX) > touchSlop) {
+                                                hasDragged = true
+                                                isDragging = true
+                                                // If user began dragging outside the active pill, snap pill to finger center
+                                                val grabbedInsidePill = downX in indicatorOffsetPx.value..(indicatorOffsetPx.value + tabWidthPx)
+                                                unclampedX = if (grabbedInsidePill) {
+                                                    indicatorOffsetPx.value + totalDragX
+                                                } else {
+                                                    (change.position.x - innerPadPx) - tabWidthPx * 0.5f
+                                                }
+                                                val excess = when {
+                                                    unclampedX < 0f -> unclampedX
+                                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                                    else -> 0f
+                                                }
+                                                physics.onDragStep(totalDragX, dtMs, excess)
+                                                val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                                coroutineScope.launch {
+                                                    indicatorOffsetPx.snapTo(clamped)
+                                                }
+                                                val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                                if (idx != hoverIndex) {
+                                                    hoverIndex = idx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                change.consume()
+                                            } else if (hasDragged && dx != 0f) {
+                                                unclampedX += dx
+                                                val excess = when {
+                                                    unclampedX < 0f -> unclampedX
+                                                    unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
+                                                    else -> 0f
+                                                }
+                                                physics.onDragStep(dx, dtMs, excess)
+                                                val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
+                                                coroutineScope.launch {
+                                                    indicatorOffsetPx.snapTo(clamped)
+                                                }
+                                                val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                                if (idx != hoverIndex) {
+                                                    hoverIndex = idx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                change.consume()
+                                            }
                                         }
 
-                                        val dx = change.positionChange().x
-                                        val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                                        lastTimeMs = change.uptimeMillis
-                                        totalDragX += dx
-
-                                        if (!hasDragged && abs(totalDragX) > touchSlop) {
-                                            hasDragged = true
-                                            isDragging = true
-                                            // If user began dragging outside the active pill, snap pill to finger center
-                                            val grabbedInsidePill = downX in indicatorOffsetPx.value..(indicatorOffsetPx.value + tabWidthPx)
-                                            unclampedX = if (grabbedInsidePill) {
-                                                indicatorOffsetPx.value + totalDragX
-                                            } else {
-                                                (change.position.x - innerPadPx) - tabWidthPx * 0.5f
-                                            }
-                                            val excess = when {
-                                                unclampedX < 0f -> unclampedX
-                                                unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
-                                                else -> 0f
-                                            }
-                                            physics.onDragStep(totalDragX, dtMs, excess)
-                                            val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
-                                            coroutineScope.launch {
-                                                indicatorOffsetPx.snapTo(clamped)
-                                            }
-                                            val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                            if (idx != hoverIndex) {
-                                                hoverIndex = idx
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            change.consume()
-                                        } else if (hasDragged && dx != 0f) {
-                                            unclampedX += dx
-                                            val excess = when {
-                                                unclampedX < 0f -> unclampedX
-                                                unclampedX > maxOffsetPx -> unclampedX - maxOffsetPx
-                                                else -> 0f
-                                            }
-                                            physics.onDragStep(dx, dtMs, excess)
-                                            val clamped = unclampedX.coerceIn(0f, maxOffsetPx)
-                                            coroutineScope.launch {
-                                                indicatorOffsetPx.snapTo(clamped)
-                                            }
-                                            val idx = ((clamped + tabWidthPx * 0.5f) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                            if (idx != hoverIndex) {
-                                                hoverIndex = idx
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            change.consume()
-                                        }
-                                    }
-
-                                    val prevIdx = tabs.indexOf(currentTab).coerceAtLeast(0)
-                                    val targetIdx = if (hasDragged) {
+                                        completedNormally = true
                                         isDragging = false
-                                        ((indicatorOffsetPx.value + tabWidthPx * 0.5f) / tabWidthPx)
-                                            .toInt()
-                                            .coerceIn(0, tabCount - 1)
-                                    } else {
-                                        (downX / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-                                    }
-                                    hoverIndex = targetIdx
-                                    physics.onRelease(wasDrag = hasDragged, jumpSteps = abs(targetIdx - prevIdx))
-                                    currentTab = tabs[targetIdx]
-                                    coroutineScope.launch {
-                                        indicatorOffsetPx.animateTo(
-                                            targetValue = targetIdx * tabWidthPx,
-                                            animationSpec = spring(
-                                                dampingRatio = 0.80f,
-                                                stiffness = 440f
+                                        val prevIdx = tabs.indexOf(latestCurrentTab).coerceAtLeast(0)
+                                        val targetIdx = if (hasDragged) {
+                                            ((indicatorOffsetPx.value + tabWidthPx * 0.5f) / tabWidthPx)
+                                                .toInt()
+                                                .coerceIn(0, tabCount - 1)
+                                        } else {
+                                            (downX / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+                                        }
+                                        hoverIndex = targetIdx
+                                        physics.onRelease(wasDrag = hasDragged, jumpSteps = abs(targetIdx - prevIdx))
+                                        currentTab = tabs[targetIdx]
+                                        coroutineScope.launch {
+                                            indicatorOffsetPx.animateTo(
+                                                targetValue = targetIdx * tabWidthPx,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.80f,
+                                                    stiffness = 440f
+                                                )
                                             )
-                                        )
+                                        }
+                                    } finally {
+                                        isDragging = false
+                                        if (!completedNormally) {
+                                            physics.onRelease(wasDrag = true, jumpSteps = 0)
+                                        }
                                     }
                                 }
                             }
                     ) {
                         // Layer A: Outer 62dp Frosted Liquid Glass Capsule Backdrop
-                        // (Light 4.5dp frost + 1.07x magnification + 38dp edge refraction + 4.2dp dispersion)
+                        // Uses unscaled parent root offset so scaling the bar NEVER triggers 120Hz recompositions!
                         FloatingGlassBar(
                             backdropLayer = tabBackdropLayer,
                             backdropRootOffset = tabBackdropRootOffset,
                             liquidGlassEnabled = state.liquidGlassEnabled,
                             cornerRadius = 31.dp,
                             shape = CircleShape,
+                            unscaledRootOffsetProvider = { barRootOffset },
                             modifier = Modifier.fillMaxSize()
                         ) {}
 
