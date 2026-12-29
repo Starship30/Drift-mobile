@@ -455,7 +455,6 @@ internal fun RealDormTreePickerDialog(
         }
     }
 
-    val stepLabels = listOf("区域", "楼栋", "楼层", "宿舍")
     LiquidGlassDialogCard(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header row: circular Liquid Glass back button + centered title + circular close button
@@ -504,54 +503,6 @@ internal fun RealDormTreePickerDialog(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-
-            // 4-step Liquid Glass step indicator pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                stepLabels.forEachIndexed { idx, label ->
-                    val active = idx == step
-                    val done = idx < step
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(
-                                when {
-                                    active -> palette.accent.copy(alpha = if (palette.isDark) 0.28f else 0.14f)
-                                    done -> palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.07f)
-                                    else -> if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
-                                }
-                            )
-                            .border(
-                                BorderStroke(
-                                    0.7.dp,
-                                    if (active) palette.accent.copy(alpha = 0.45f)
-                                    else if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-                                ),
-                                RoundedCornerShape(99.dp)
-                            )
-                            .clickable(enabled = done) { step = idx }
-                            .padding(vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = when {
-                                active -> palette.accent
-                                done -> palette.textPrimary
-                                else -> palette.textTertiary
-                            },
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
 
             // Grouped glass list container
             Box(

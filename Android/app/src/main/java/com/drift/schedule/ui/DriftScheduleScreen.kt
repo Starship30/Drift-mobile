@@ -100,6 +100,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -736,12 +737,35 @@ fun DriftScheduleScreen(
                                     .background(restPillColor)
                             )
 
-                            // Unselected Neutral Tabs
+                            // Unselected Neutral Tabs (punched out inside the active pill/droplet via ClipOp.Difference -> 0 black/blue ghosting!)
                             val inactiveColor = if (palette.isDark) Color(0xFFAEAEB2) else Color(0xFF2C2C2E)
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(innerPadDp),
+                                    .padding(innerPadDp)
+                                    .drawWithContent {
+                                        val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
+                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
+                                        val cx = indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
+                                        val cy = size.height * 0.5f
+                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.08f, m) * stretch
+                                        val scaledH = size.height * lerpFloat(1f, 1.26f, m) / sqrt(stretch)
+                                        val radius = scaledH * 0.5f
+                                        val clip = Path().apply {
+                                            addRoundRect(
+                                                RoundRect(
+                                                    left = cx - scaledW * 0.5f,
+                                                    top = cy - scaledH * 0.5f,
+                                                    right = cx + scaledW * 0.5f,
+                                                    bottom = cy + scaledH * 0.5f,
+                                                    cornerRadius = CornerRadius(radius, radius)
+                                                )
+                                            )
+                                        }
+                                        clipPath(clip, clipOp = ClipOp.Difference) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 tabs.forEach { tab ->

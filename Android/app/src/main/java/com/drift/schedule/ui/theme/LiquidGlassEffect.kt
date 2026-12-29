@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -906,12 +907,12 @@ fun LiquidGlassPopoverMenu(
         if (expanded) {
             morphAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f)
             )
         } else {
             morphAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 540f)
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 310f)
             )
         }
     }
@@ -980,7 +981,7 @@ fun LiquidGlassPopoverMenu(
         var hostRootOffset by remember { mutableStateOf(Offset.Zero) }
         val anchorCircleDiameterPx = with(density) { 36.dp.toPx() }
         val anchorRadiusPx = anchorCircleDiameterPx * 0.5f
-        val menuGapBelowButtonPx = with(density) { 10.dp.toPx() }
+        val menuGapBelowButtonPx = with(density) { 14.dp.toPx() }
 
         val anchorRightX = if (anchorTopRightInRoot != Offset.Zero) {
             anchorTopRightInRoot.x - hostRootOffset.x
@@ -1002,7 +1003,9 @@ fun LiquidGlassPopoverMenu(
         val settledTopPx = (anchorBottomY + menuGapBelowButtonPx)
             .coerceIn(edgeMarginPx, (screenHeightPx - 260f).coerceAtLeast(edgeMarginPx))
         val pivotFracX = ((anchorCx - targetLeftPx) / menuWidthPx).coerceIn(0.15f, 0.94f)
-        val initialTravelYPx = -(menuGapBelowButtonPx + anchorRadiusPx * 1.40f)
+        // Ease-out travel so menu clears the button early (m ≈ 0.25) and pulls across the open 14dp gap
+        // while the concave metaball liquid neck visibly stretches, pinches & snaps cleanly off!
+        val initialTravelYPx = -(menuGapBelowButtonPx + anchorRadiusPx * 0.65f)
 
         // Full-screen transparent scrim catches outside taps to morph-close the menu
         Box(
@@ -1023,76 +1026,102 @@ fun LiquidGlassPopoverMenu(
 
         // Liquid Glass Metaball Fusion Neck connecting the circular button & emerging/collapsing menu
         if (anchorTopRightInRoot != Offset.Zero) {
-            val neckFillColor = if (palette.isDark) {
-                Color(0xFF28282E).copy(alpha = 0.86f)
-            } else {
-                Color.White.copy(alpha = 0.92f)
-            }
+            val neckFillTop = if (palette.isDark) Color(0xFF323238) else Color(0xFFFFFFFF)
+            val neckFillBot = if (palette.isDark) Color(0xFF222226) else Color(0xFFF2F4F8)
+            val neckShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.34f else 0.09f)
             val neckRimColor = if (palette.isDark) {
-                Color.White.copy(alpha = 0.34f)
+                Color.White.copy(alpha = 0.44f)
             } else {
-                Color.Black.copy(alpha = 0.12f)
+                Color.Black.copy(alpha = 0.16f)
             }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val m = morphAnim.value.coerceIn(0f, 1f)
-                if (m <= 0.03f || m >= 0.80f) return@Canvas
-                val t = ((m - 0.03f) / 0.77f).coerceIn(0f, 1f)
-                val fusion = sin(t * PI).toFloat().coerceIn(0f, 1f)
-                if (fusion <= 0.02f) return@Canvas
+                if (m <= 0.10f || m >= 0.90f) return@Canvas
+                val bridgeProgress = ((m - 0.10f) / 0.80f).coerceIn(0f, 1f)
+                val bridgeAlpha = sin(bridgeProgress * PI).toFloat().coerceIn(0f, 1f)
+                if (bridgeAlpha <= 0.02f) return@Canvas
 
-                val liveTravelY = lerpFloat(initialTravelYPx, 0f, m)
+                val inv = 1f - m
+                val travelProgress = 1f - inv * inv // easeOutQuad: clears button early so gap opens visibly!
+                val liveTravelY = lerpFloat(initialTravelYPx, 0f, travelProgress)
                 val liveMenuTopY = settledTopPx + liveTravelY
-                val topY = anchorCy + anchorRadiusPx * 0.45f
-                val botY = maxOf(liveMenuTopY + 10.dp.toPx(), topY + 4.dp.toPx())
-                val spanY = (botY - topY).coerceAtLeast(2f)
+
+                val topY = anchorCy + anchorRadiusPx * 0.42f
+                val botY = maxOf(liveMenuTopY + 10.dp.toPx(), topY + 6.dp.toPx())
+                val spanY = (botY - topY).coerceAtLeast(4f)
                 val midY = topY + spanY * 0.50f
 
-                val topHalfW = anchorRadiusPx * lerpFloat(0.74f, 0.24f, t)
-                val botHalfW = anchorRadiusPx * lerpFloat(0.84f, 0.34f, t)
-                val waistHalfW = (minOf(topHalfW, botHalfW) * lerpFloat(0.78f, 0.14f, t))
-                    .coerceAtLeast(1.1.dp.toPx())
+                val topHalfW = anchorRadiusPx * lerpFloat(0.90f, 0.28f, bridgeProgress)
+                val botHalfW = anchorRadiusPx * lerpFloat(1.06f, 0.36f, bridgeProgress)
+                val waistHalfW = (minOf(topHalfW, botHalfW) * lerpFloat(0.82f, 0.12f, bridgeProgress))
+                    .coerceAtLeast(1.4.dp.toPx())
 
                 val neckPath = Path().apply {
                     moveTo(anchorCx - topHalfW, topY)
                     lineTo(anchorCx + topHalfW, topY)
                     cubicTo(
-                        anchorCx + topHalfW * 0.85f, topY + spanY * 0.28f,
-                        anchorCx + waistHalfW, midY - spanY * 0.16f,
+                        anchorCx + topHalfW * 0.86f, topY + spanY * 0.28f,
+                        anchorCx + waistHalfW, midY - spanY * 0.18f,
                         anchorCx + waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx + waistHalfW, midY + spanY * 0.16f,
+                        anchorCx + waistHalfW, midY + spanY * 0.18f,
                         anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
                         anchorCx + botHalfW, botY
                     )
                     lineTo(anchorCx - botHalfW, botY)
                     cubicTo(
                         anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
-                        anchorCx - waistHalfW, midY + spanY * 0.16f,
+                        anchorCx - waistHalfW, midY + spanY * 0.18f,
                         anchorCx - waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx - waistHalfW, midY - spanY * 0.16f,
-                        anchorCx - topHalfW * 0.85f, topY + spanY * 0.28f,
+                        anchorCx - waistHalfW, midY - spanY * 0.18f,
+                        anchorCx - topHalfW * 0.86f, topY + spanY * 0.28f,
                         anchorCx - topHalfW, topY
                     )
                     close()
                 }
+
+                // Soft glass shadow beneath the liquid bridge so it reads clearly on white headers
+                translate(left = 0f, top = 1.8.dp.toPx()) {
+                    drawPath(
+                        path = neckPath,
+                        color = neckShadowColor.copy(alpha = neckShadowColor.alpha * bridgeAlpha)
+                    )
+                }
+
+                // Luminous liquid glass fill
                 drawPath(
                     path = neckPath,
-                    color = neckFillColor.copy(alpha = neckFillColor.alpha * fusion)
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            neckFillTop.copy(alpha = 0.94f * bridgeAlpha),
+                            neckFillBot.copy(alpha = 0.92f * bridgeAlpha)
+                        ),
+                        startY = topY,
+                        endY = botY
+                    )
                 )
 
-                // Draw only the left & right concave liquid-glass meniscus edges (no seam lines)
+                // Specular glass highlight spine down the center of the stretched liquid meniscus
+                drawLine(
+                    color = Color.White.copy(alpha = (if (palette.isDark) 0.28f else 0.88f) * bridgeAlpha),
+                    start = Offset(anchorCx - waistHalfW * 0.28f, topY + 2.dp.toPx()),
+                    end = Offset(anchorCx - waistHalfW * 0.28f, botY - 2.dp.toPx()),
+                    strokeWidth = (waistHalfW * 0.34f).coerceIn(1.dp.toPx(), 3.dp.toPx())
+                )
+
+                // Crisp left & right concave liquid-glass meniscus edges (no horizontal seam lines)
                 val leftCurve = Path().apply {
                     moveTo(anchorCx - topHalfW, topY)
                     cubicTo(
-                        anchorCx - topHalfW * 0.85f, topY + spanY * 0.28f,
-                        anchorCx - waistHalfW, midY - spanY * 0.16f,
+                        anchorCx - topHalfW * 0.86f, topY + spanY * 0.28f,
+                        anchorCx - waistHalfW, midY - spanY * 0.18f,
                         anchorCx - waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx - waistHalfW, midY + spanY * 0.16f,
+                        anchorCx - waistHalfW, midY + spanY * 0.18f,
                         anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
                         anchorCx - botHalfW, botY
                     )
@@ -1100,18 +1129,18 @@ fun LiquidGlassPopoverMenu(
                 val rightCurve = Path().apply {
                     moveTo(anchorCx + topHalfW, topY)
                     cubicTo(
-                        anchorCx + topHalfW * 0.85f, topY + spanY * 0.28f,
-                        anchorCx + waistHalfW, midY - spanY * 0.16f,
+                        anchorCx + topHalfW * 0.86f, topY + spanY * 0.28f,
+                        anchorCx + waistHalfW, midY - spanY * 0.18f,
                         anchorCx + waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx + waistHalfW, midY + spanY * 0.16f,
+                        anchorCx + waistHalfW, midY + spanY * 0.18f,
                         anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
                         anchorCx + botHalfW, botY
                     )
                 }
-                val rimStroke = Stroke(width = 0.85.dp.toPx())
-                val edgeColor = neckRimColor.copy(alpha = neckRimColor.alpha * fusion)
+                val rimStroke = Stroke(width = 1.0.dp.toPx())
+                val edgeColor = neckRimColor.copy(alpha = neckRimColor.alpha * bridgeAlpha)
                 drawPath(path = leftCurve, color = edgeColor, style = rimStroke)
                 drawPath(path = rightCurve, color = edgeColor, style = rimStroke)
             }
@@ -1133,11 +1162,13 @@ fun LiquidGlassPopoverMenu(
                 }
                 .graphicsLayer {
                     val m = morphAnim.value.coerceIn(0f, 1f)
+                    val inv = 1f - m
+                    val travelProgress = 1f - inv * inv
                     val cornerDp = lerpFloat(54f, 22f, m).dp
                     val liveShape = RoundedCornerShape(cornerDp)
                     val minScaleX = (anchorCircleDiameterPx / menuWidthPx).coerceIn(0.12f, 0.24f)
                     transformOrigin = TransformOrigin(pivotFracX, 0f)
-                    translationY = lerpFloat(initialTravelYPx, 0f, m)
+                    translationY = lerpFloat(initialTravelYPx, 0f, travelProgress)
                     scaleX = lerpFloat(minScaleX, 1.0f, m)
                     scaleY = lerpFloat(0.16f, 1.0f, m)
                     alpha = (m * 3.0f).coerceIn(0f, 1f)
@@ -1814,11 +1845,34 @@ fun LiquidGlassSegmentedControl(
                         .background(restPillColor)
                 )
 
-                // Unselected labels
+                // Unselected labels (punched out inside active pill via ClipOp.Difference -> 0 double-layer ghosting!)
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(outerPadDp),
+                        .padding(outerPadDp)
+                        .drawWithContent {
+                            val m = if (liquidGlass) physics.morph.value else 0f
+                            val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
+                            val cx = indicatorOffsetPx.value + physics.overscrollPx.value + segWidthPx * 0.5f
+                            val cy = size.height * 0.5f
+                            val scaledW = segWidthPx * lerpFloat(1f, 1.05f, m) * stretch
+                            val scaledH = size.height * lerpFloat(1f, 1.18f, m) / sqrt(stretch)
+                            val cornerPx = minOf(pillCorner.toPx(), scaledH * 0.5f)
+                            val clip = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        left = cx - scaledW * 0.5f,
+                                        top = cy - scaledH * 0.5f,
+                                        right = cx + scaledW * 0.5f,
+                                        bottom = cy + scaledH * 0.5f,
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                    )
+                                )
+                            }
+                            clipPath(clip, clipOp = ClipOp.Difference) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     options.forEach { label ->
