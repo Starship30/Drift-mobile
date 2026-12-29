@@ -182,6 +182,7 @@ fun CourseLongPressActionSheet(
  * - From this week onwards (`fromWeek`) — ideal for courses ending early next week
  * - Hide entire course (`allWeeks`) / Delete custom schedule
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseDeleteActionSheet(
     event: CourseEvent,
