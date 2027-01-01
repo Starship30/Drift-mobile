@@ -527,7 +527,7 @@ fun DriftScheduleScreen(
                 val coroutineScope = rememberCoroutineScope()
                 val haptic = LocalHapticFeedback.current
                 val touchSlop = LocalViewConfiguration.current.touchSlop
-                val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 5.dp)
+                val physics = rememberLiquidGlassDropletPhysics(maxOverscrollDp = 7.dp)
                 var barRootOffset by remember { mutableStateOf(Offset.Zero) }
                 val isDropletActive by remember(state.liquidGlassEnabled) {
                     derivedStateOf { state.liquidGlassEnabled && physics.morph.value > 0.005f }
@@ -557,14 +557,14 @@ fun DriftScheduleScreen(
                         }
                         .graphicsLayer {
                             val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
-                            val shift = physics.overscrollPx.value * 0.14f
+                            val shift = physics.overscrollPx.value * 0.22f
                             translationX = shift
                             val edgeRatio = if (physics.maxOverscrollPx > 0f) {
                                 (abs(physics.overscrollPx.value) / physics.maxOverscrollPx).coerceIn(0f, 1f)
                             } else 0f
-                            // Whole bottom capsule bar smoothly magnifies & lifts on press/drag (matching iOS 26 Clock & App Store)
-                            scaleX = lerpFloat(1f, 1.032f, m) + edgeRatio * 0.008f
-                            scaleY = lerpFloat(1f, 1.055f, m)
+                            // Subtle buoyant bar lift + elastic horizontal pull (matching iOS 26 App Store)
+                            scaleX = lerpFloat(1f, 1.016f, m) + edgeRatio * 0.014f
+                            scaleY = lerpFloat(1f, 1.022f, m)
                         }
                 ) {
                     val tabCount = tabs.size
@@ -584,8 +584,8 @@ fun DriftScheduleScreen(
                             indicatorOffsetPx.animateTo(
                                 targetValue = tabWidthPx * selectedTabIndex,
                                 animationSpec = spring(
-                                    dampingRatio = 0.80f,
-                                    stiffness = 440f
+                                    dampingRatio = 0.76f,
+                                    stiffness = 360f
                                 )
                             )
                         }
@@ -686,8 +686,8 @@ fun DriftScheduleScreen(
                                             indicatorOffsetPx.animateTo(
                                                 targetValue = targetIdx * tabWidthPx,
                                                 animationSpec = spring(
-                                                    dampingRatio = 0.80f,
-                                                    stiffness = 440f
+                                                    dampingRatio = 0.76f,
+                                                    stiffness = 360f
                                                 )
                                             )
                                         }
@@ -745,11 +745,11 @@ fun DriftScheduleScreen(
                                     .padding(innerPadDp)
                                     .drawWithContent {
                                         val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
-                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
+                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.90f, 1.15f)
                                         val cx = indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
                                         val cy = size.height * 0.5f
-                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.08f, m) * stretch
-                                        val scaledH = size.height * lerpFloat(1f, 1.26f, m) / sqrt(stretch)
+                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.13f, m) * stretch
+                                        val scaledH = size.height * lerpFloat(1f, 1.32f, m) / sqrt(stretch)
                                         val radius = scaledH * 0.5f
                                         val clip = Path().apply {
                                             addRoundRect(
@@ -806,11 +806,11 @@ fun DriftScheduleScreen(
                                     .padding(innerPadDp)
                                     .drawWithContent {
                                         val m = if (state.liquidGlassEnabled) physics.morph.value else 0f
-                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.92f, 1.10f)
+                                        val stretch = (1f + physics.jellyStretch.value).coerceIn(0.90f, 1.15f)
                                         val cx = indicatorOffsetPx.value + physics.overscrollPx.value + tabWidthPx * 0.5f
                                         val cy = size.height * 0.5f
-                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.08f, m) * stretch
-                                        val scaledH = size.height * lerpFloat(1f, 1.26f, m) / sqrt(stretch)
+                                        val scaledW = tabWidthPx * lerpFloat(1f, 1.13f, m) * stretch
+                                        val scaledH = size.height * lerpFloat(1f, 1.32f, m) / sqrt(stretch)
                                         val radius = scaledH * 0.5f
                                         val clip = Path().apply {
                                             addRoundRect(
@@ -824,7 +824,7 @@ fun DriftScheduleScreen(
                                             )
                                         }
                                         clipPath(clip) {
-                                            val mag = lerpFloat(1f, 1.09f, m)
+                                            val mag = lerpFloat(1f, 1.11f, m)
                                             if (mag > 1.001f) {
                                                 scale(scaleX = mag, scaleY = mag, pivot = Offset(cx, cy)) {
                                                     this@drawWithContent.drawContent()
@@ -879,8 +879,8 @@ fun DriftScheduleScreen(
                                 centerYProvider = { barHeightPx * 0.5f },
                                 baseWidthPx = tabWidthPx,
                                 baseHeightPx = innerHeightPx,
-                                expandScaleX = 1.08f,
-                                expandScaleY = 1.26f,
+                                expandScaleX = 1.13f,
+                                expandScaleY = 1.32f,
                                 cornerRadiusDp = null
                             )
                         }
@@ -944,6 +944,8 @@ fun DriftScheduleScreen(
                     )
                 }
             }
+            val showPartnerBadgeInMenu = state.hasPartnerSchedule && state.scheduleViewMode != "self"
+            val partnerInitialInMenu = state.partnerNickname.trim().firstOrNull()?.toString() ?: "搭"
             LiquidGlassPopoverMenu(
                 expanded = showPartnerMenu && currentTab == DriftTab.SCHEDULE,
                 onDismiss = { showPartnerMenu = false },
@@ -953,7 +955,32 @@ fun DriftScheduleScreen(
                 backdropRootOffset = tabBackdropRootOffset,
                 liquidGlassEnabled = state.liquidGlassEnabled,
                 morphAnim = partnerMenuMorph,
-                menuWidth = 244.dp
+                menuWidth = 244.dp,
+                anchorIconContent = {
+                    if (showPartnerBadgeInMenu) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(Color(0xFF14B8A6)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = partnerInitialInMenu,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = IosIcons.Person,
+                            contentDescription = "个人与搭子课表",
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             )
 
             // iOS-style Top Floating Pill Toast (replaces Android Material black bottom Snackbar)
@@ -1185,11 +1212,9 @@ private fun ScheduleMainPage(
                                         )
                                     }
                                     .graphicsLayer {
-                                        // Button stays visible above the dropdown menu and gently swells during liquid pull-out/fusion
+                                        // Hands off seamlessly to the unified PathOperation.Union liquid glass silhouette while menu morphs!
                                         val m = partnerMenuMorphProvider().coerceIn(0f, 1f)
-                                        val s = lerpFloat(1f, 1.08f, m)
-                                        scaleX = s
-                                        scaleY = s
+                                        alpha = if (m > 0.008f) 0f else 1f
                                     }
                                     .clip(CircleShape)
                                     .pointerInput(state.hasPartnerSchedule) {

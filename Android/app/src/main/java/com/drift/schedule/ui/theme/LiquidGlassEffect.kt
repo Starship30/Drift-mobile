@@ -60,11 +60,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -359,7 +361,7 @@ class LiquidGlassDropletPhysics(
         morphJob = scope.launch {
             morph.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f)
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 440f)
             )
         }
     }
@@ -367,26 +369,26 @@ class LiquidGlassDropletPhysics(
     fun onDragStep(dx: Float, dtMs: Long, rawExcessPx: Float) {
         val safeDtSec = (dtMs.coerceIn(1L, 64L)) / 1000f
         val instantVx = dx / safeDtSec
-        smoothedVx = smoothedVx * 0.65f + instantVx * 0.35f
+        smoothedVx = smoothedVx * 0.60f + instantVx * 0.40f
 
-        val speedStretch = (abs(smoothedVx) / 2800f).coerceIn(0f, 0.065f)
+        val speedStretch = (abs(smoothedVx) / 1950f).coerceIn(0f, 0.11f)
 
-        // Tight rubber-band overscroll resistance at left/right edges
+        // Elastic rubber-band overscroll resistance at left/right edges (matching iOS 26 App Store)
         val dampedOverscroll = if (abs(rawExcessPx) > 0.5f && maxOverscrollPx > 0f) {
-            sign(rawExcessPx) * maxOverscrollPx * tanh(abs(rawExcessPx) / (maxOverscrollPx * 3.8f))
+            sign(rawExcessPx) * maxOverscrollPx * tanh(abs(rawExcessPx) / (maxOverscrollPx * 3.4f))
         } else {
             0f
         }
         val edgeStretch = if (maxOverscrollPx > 0f) {
-            (abs(dampedOverscroll) / maxOverscrollPx) * 0.035f
+            (abs(dampedOverscroll) / maxOverscrollPx) * 0.055f
         } else {
             0f
         }
-        val targetStretch = (speedStretch + edgeStretch).coerceIn(0f, 0.08f)
+        val targetStretch = (speedStretch + edgeStretch).coerceIn(0f, 0.135f)
 
         stretchJob?.cancel()
         stretchJob = scope.launch {
-            jellyStretch.snapTo(lerpFloat(jellyStretch.value, targetStretch, 0.38f))
+            jellyStretch.snapTo(lerpFloat(jellyStretch.value, targetStretch, 0.42f))
         }
 
         overscrollJob?.cancel()
@@ -394,19 +396,19 @@ class LiquidGlassDropletPhysics(
             overscrollPx.snapTo(dampedOverscroll)
         }
 
-        // If user pauses finger mid-drag without lifting, smoothly restore taut droplet shape
+        // If user pauses finger mid-drag without lifting, settle smoothly back into a plump droplet
         stretchDecayJob?.cancel()
         stretchDecayJob = scope.launch {
-            delay(42L)
+            delay(44L)
             smoothedVx = 0f
             val holdEdgeStretch = if (maxOverscrollPx > 0f) {
-                (abs(overscrollPx.value) / maxOverscrollPx) * 0.025f
+                (abs(overscrollPx.value) / maxOverscrollPx) * 0.035f
             } else {
                 0f
             }
             jellyStretch.animateTo(
                 targetValue = holdEdgeStretch,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f)
             )
         }
     }
@@ -420,48 +422,48 @@ class LiquidGlassDropletPhysics(
         overscrollJob = scope.launch {
             overscrollPx.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f)
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f)
             )
         }
 
         if (!wasDrag && jumpSteps > 0) {
-            // Tap jump across tabs: crisp fluid droplet flight with subtle restrained elongation
-            val impulse = (0.04f + (jumpSteps - 1) * 0.015f).coerceAtMost(0.065f)
+            // Tap jump across tabs: bloom droplet, glide smoothly with velocity stretch, then melt into resting pill on arrival
+            val impulse = (0.065f + (jumpSteps - 1) * 0.020f).coerceAtMost(0.11f)
             morphJob?.cancel()
             morphJob = scope.launch {
                 morph.animateTo(
-                    targetValue = 0.92f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 780f)
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 620f)
                 )
-                delay(95L)
+                delay(165L)
                 morph.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 300f)
                 )
             }
             stretchJob = scope.launch {
                 jellyStretch.animateTo(
                     targetValue = impulse,
-                    animationSpec = tween(durationMillis = 75)
+                    animationSpec = tween(durationMillis = 95)
                 )
                 jellyStretch.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 440f)
+                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 340f)
                 )
             }
         } else {
-            // Drag release or same-tab tap: taut, composed settle back into flat resting pill
+            // Drag release or same-tab tap: fluid melt back into flat resting pill
             morphJob?.cancel()
             morphJob = scope.launch {
                 morph.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)
                 )
             }
             stretchJob = scope.launch {
                 jellyStretch.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f)
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
                 )
             }
         }
@@ -523,7 +525,7 @@ fun LiquidGlassDropletOverlay(
             .layout { measurable, _ ->
                 val m = morphProvider().coerceIn(0f, 1f)
                 val stretch = jellyStretchProvider()
-                val stretchFactor = (1f + stretch).coerceIn(0.92f, 1.10f)
+                val stretchFactor = (1f + stretch).coerceIn(0.90f, 1.15f)
                 val sx = lerpFloat(1f, expandScaleX, m) * stretchFactor
                 val sy = lerpFloat(1f, expandScaleY, m) / sqrt(stretchFactor)
                 val wPx = (baseWidthPx * sx).coerceAtLeast(4f)
@@ -540,12 +542,12 @@ fun LiquidGlassDropletOverlay(
             }
             .graphicsLayer {
                 val m = morphProvider().coerceIn(0f, 1f)
-                alpha = (m * 1.45f).coerceIn(0f, 1f)
-                shadowElevation = with(density) { (8.dp * m).toPx() }
+                alpha = (m * 1.65f).coerceIn(0f, 1f)
+                shadowElevation = with(density) { (11.dp * m).toPx() }
                 shape = dropletShape
                 clip = true
-                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.11f)
-                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.15f)
+                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.065f)
+                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.10f)
             }
             .drawBehind {
                 val m = morphProvider().coerceIn(0f, 1f)
@@ -554,44 +556,70 @@ fun LiquidGlassDropletOverlay(
                     ?: (minOf(size.width, size.height) * 0.5f)
                 val cr = CornerRadius(cRadius, cRadius)
 
-                // 1. Single crystal-clear glass dome fill (keeps magnified active icon & label razor sharp underneath)
+                // 1. Crystal-clear iOS 26 glass dome body (transparent middle so magnified icon/label stay razor sharp)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
                             listOf(
-                                Color.White.copy(alpha = 0.20f * m),
-                                Color.White.copy(alpha = 0.03f * m),
-                                Color.White.copy(alpha = 0.04f * m),
-                                Color.White.copy(alpha = 0.13f * m)
+                                Color.White.copy(alpha = 0.22f * m),
+                                Color.White.copy(alpha = 0.02f * m),
+                                Color.White.copy(alpha = 0.02f * m),
+                                Color.White.copy(alpha = 0.14f * m)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.42f * m),
-                                Color.White.copy(alpha = 0.05f * m),
-                                Color.White.copy(alpha = 0.03f * m),
-                                Color.White.copy(alpha = 0.24f * m)
+                                Color.White.copy(alpha = 0.58f * m),
+                                Color.White.copy(alpha = 0.08f * m),
+                                Color.White.copy(alpha = 0.04f * m),
+                                Color.White.copy(alpha = 0.34f * m)
                             )
                         }
                     ),
                     cornerRadius = cr
                 )
 
-                // 2. Single crisp 360° glass hairline border (zero stacked concentric inner rings!)
-                val strokeW = 0.9.dp.toPx()
+                // 2. Delicate iOS 26 bottom curved meniscus rainbow prism shimmer (soft edge refraction, NOT a box border)
+                val prismLipH = (size.height * 0.22f).coerceIn(5.dp.toPx(), 13.dp.toPx())
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.Transparent,
+                                Color(0xFF38BDF8).copy(alpha = 0.20f * m),
+                                Color(0xFFA855F7).copy(alpha = 0.14f * m),
+                                Color(0xFFFB923C).copy(alpha = 0.18f * m),
+                                Color.Transparent
+                            )
+                        } else {
+                            listOf(
+                                Color.Transparent,
+                                Color(0xFF38BDF8).copy(alpha = 0.14f * m),
+                                Color(0xFFA855F7).copy(alpha = 0.10f * m),
+                                Color(0xFFFB923C).copy(alpha = 0.12f * m),
+                                Color.Transparent
+                            )
+                        }
+                    ),
+                    topLeft = Offset(0f, size.height - prismLipH),
+                    size = androidx.compose.ui.geometry.Size(size.width, prismLipH)
+                )
+
+                // 3. Single luminous ice-glass specular outer rim (ZERO dark/black border!)
+                val strokeW = 1.0.dp.toPx()
                 val inset = strokeW * 0.5f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
                             listOf(
-                                Color.White.copy(alpha = 0.52f * m),
-                                Color.White.copy(alpha = 0.18f * m),
-                                Color.White.copy(alpha = 0.34f * m)
+                                Color.White.copy(alpha = 0.56f * m),
+                                Color.White.copy(alpha = 0.16f * m),
+                                Color.White.copy(alpha = 0.36f * m)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.82f * m),
-                                Color.Black.copy(alpha = 0.10f * m),
-                                Color.Black.copy(alpha = 0.18f * m)
+                                Color.White.copy(alpha = 0.96f * m),
+                                Color(0xFFCBD5E1).copy(alpha = 0.36f * m),
+                                Color.White.copy(alpha = 0.88f * m)
                             )
                         }
                     ),
@@ -758,28 +786,12 @@ fun Modifier.iosGlassPebbleSurface(
             )
         )
     } else {
+        // Pure Apple iOS 26 luminous white-ice specular rim (ZERO dark/black border!)
         Brush.verticalGradient(
             listOf(
-                Color.Black.copy(alpha = 0.08f),
-                Color.Black.copy(alpha = 0.10f),
-                Color.Black.copy(alpha = 0.14f)
-            )
-        )
-    }
-
-    val innerGlowBrush = if (palette.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.20f),
-                Color.Transparent
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.92f),
-                Color.White.copy(alpha = 0.10f),
-                Color.White.copy(alpha = 0.45f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFFCBD5E1).copy(alpha = 0.30f),
+                Color.White.copy(alpha = 0.82f)
             )
         )
     }
@@ -790,30 +802,14 @@ fun Modifier.iosGlassPebbleSurface(
             scaleY = scale
         }
         .shadow(
-            elevation = if (isPressed) 8.dp else 5.5.dp,
+            elevation = if (isPressed) 9.dp else 6.5.dp,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.40f else 0.08f),
-            spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.46f else 0.11f)
+            ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.40f else 0.055f),
+            spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.46f else 0.085f)
         )
         .clip(shape)
         .background(fillBrush)
-        .drawWithContent {
-            drawContent()
-            // Subtle inner specular highlight ring inside the crisp outer glass hairline
-            val innerInset = 1.15.dp.toPx()
-            val radius = (minOf(size.width, size.height) * 0.5f - innerInset).coerceAtLeast(1f)
-            drawRoundRect(
-                brush = innerGlowBrush,
-                topLeft = Offset(innerInset, innerInset),
-                size = androidx.compose.ui.geometry.Size(
-                    (size.width - innerInset * 2f).coerceAtLeast(2f),
-                    (size.height - innerInset * 2f).coerceAtLeast(2f)
-                ),
-                cornerRadius = CornerRadius(radius, radius),
-                style = Stroke(width = 0.95.dp.toPx())
-            )
-        }
-        .border(BorderStroke(0.8.dp, outerRimBrush), shape)
+        .border(BorderStroke(0.9.dp, outerRimBrush), shape)
 }
 
 /**
@@ -896,7 +892,8 @@ fun LiquidGlassPopoverMenu(
     liquidGlassEnabled: Boolean,
     morphAnim: Animatable<Float, AnimationVector1D>,
     modifier: Modifier = Modifier,
-    menuWidth: Dp = 236.dp
+    menuWidth: Dp = 236.dp,
+    anchorIconContent: (@Composable BoxScope.() -> Unit)? = null
 ) {
     val palette = LocalGlassPalette.current
     val density = LocalDensity.current
@@ -907,12 +904,12 @@ fun LiquidGlassPopoverMenu(
         if (expanded) {
             morphAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f)
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f)
             )
         } else {
             morphAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 310f)
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 290f)
             )
         }
     }
@@ -931,47 +928,19 @@ fun LiquidGlassPopoverMenu(
     val itemHeightPx = with(density) { itemHeightDp.toPx() }
     val listPadV = 8.dp
     val listPadVPx = with(density) { listPadV.toPx() }
+    val menuHeightPx = listPadVPx * 2f + itemHeightPx * items.size
     val edgeMarginPx = with(density) { 14.dp.toPx() }
 
     var menuRootOffset by remember { mutableStateOf(Offset.Zero) }
     var menuSize by remember { mutableStateOf(IntSize.Zero) }
     var hoveredIdx by remember { mutableIntStateOf(-1) }
 
-    val glassVeilBrush = if (palette.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFF28282E).copy(alpha = if (useRealGlass) 0.58f else 0.94f),
-                Color(0xFF1A1A1E).copy(alpha = if (useRealGlass) 0.68f else 0.96f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (useRealGlass) 0.66f else 0.95f),
-                Color(0xFFF6F7FB).copy(alpha = if (useRealGlass) 0.50f else 0.93f)
-            )
-        )
-    }
-
-    val outerRimBrush = if (palette.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.42f),
-                Color.White.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.28f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.Black.copy(alpha = 0.11f),
-                Color.Black.copy(alpha = 0.10f),
-                Color.Black.copy(alpha = 0.18f)
-            )
-        )
-    }
-
-    val hoverPillColor = if (palette.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.08f)
+    val glassFillTop = if (palette.isDark) Color(0xFF2B2B32).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.93f)
+    val glassFillBot = if (palette.isDark) Color(0xFF1C1C21).copy(alpha = 0.92f) else Color(0xFFF5F7FB).copy(alpha = 0.88f)
+    val glassRimTop = if (palette.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.98f)
+    val glassRimMid = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFCBD5E1).copy(alpha = 0.36f)
+    val glassRimBot = if (palette.isDark) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.86f)
+    val hoverPillColor = if (palette.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.07f)
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
@@ -981,7 +950,7 @@ fun LiquidGlassPopoverMenu(
         var hostRootOffset by remember { mutableStateOf(Offset.Zero) }
         val anchorCircleDiameterPx = with(density) { 36.dp.toPx() }
         val anchorRadiusPx = anchorCircleDiameterPx * 0.5f
-        val menuGapBelowButtonPx = with(density) { 14.dp.toPx() }
+        val menuGapBelowButtonPx = with(density) { 12.dp.toPx() }
 
         val anchorRightX = if (anchorTopRightInRoot != Offset.Zero) {
             anchorTopRightInRoot.x - hostRootOffset.x
@@ -997,15 +966,12 @@ fun LiquidGlassPopoverMenu(
         val anchorCy = anchorTopY + anchorRadiusPx
         val anchorBottomY = anchorTopY + anchorCircleDiameterPx
 
-        // Positioned strictly BELOW the circular button (never covering the button!)
+        // Final settled menu rect strictly BELOW the circular button (never covering the button!)
         val targetLeftPx = (anchorRightX - menuWidthPx)
             .coerceIn(edgeMarginPx, (screenWidthPx - menuWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
         val settledTopPx = (anchorBottomY + menuGapBelowButtonPx)
-            .coerceIn(edgeMarginPx, (screenHeightPx - 260f).coerceAtLeast(edgeMarginPx))
+            .coerceIn(edgeMarginPx, (screenHeightPx - menuHeightPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
         val pivotFracX = ((anchorCx - targetLeftPx) / menuWidthPx).coerceIn(0.15f, 0.94f)
-        // Ease-out travel so menu clears the button early (m ≈ 0.25) and pulls across the open 14dp gap
-        // while the concave metaball liquid neck visibly stretches, pinches & snaps cleanly off!
-        val initialTravelYPx = -(menuGapBelowButtonPx + anchorRadiusPx * 0.65f)
 
         // Full-screen transparent scrim catches outside taps to morph-close the menu
         Box(
@@ -1024,129 +990,149 @@ fun LiquidGlassPopoverMenu(
                 }
         )
 
-        // Liquid Glass Metaball Fusion Neck connecting the circular button & emerging/collapsing menu
-        if (anchorTopRightInRoot != Offset.Zero) {
-            val neckFillTop = if (palette.isDark) Color(0xFF323238) else Color(0xFFFFFFFF)
-            val neckFillBot = if (palette.isDark) Color(0xFF222226) else Color(0xFFF2F4F8)
-            val neckShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.34f else 0.09f)
-            val neckRimColor = if (palette.isDark) {
-                Color.White.copy(alpha = 0.44f)
-            } else {
-                Color.Black.copy(alpha = 0.16f)
+        // Layer 1: TRUE SINGLE-SILHOUETTE PathOperation.Union Liquid Glass Surface
+        // Unions (Button Circle ∪ Concave Metaball Bridge ∪ Emerging Menu Card) into ONE seamless path:
+        // ZERO interior seam, ZERO black border, organic liquid fusion on open & collapse!
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val m = morphAnim.value.coerceIn(0f, 1f)
+            if (m <= 0.005f) return@Canvas
+
+            val inv = 1f - m
+            val travelProgress = 1f - inv * inv // easeOutQuad: clears button cleanly so liquid waist stretches across gap
+            val liveW = lerpFloat(anchorCircleDiameterPx, menuWidthPx, m)
+            val liveH = lerpFloat(anchorCircleDiameterPx, menuHeightPx, m)
+            val liveLeft = anchorCx - pivotFracX * liveW
+            val liveTop = lerpFloat(anchorTopY, settledTopPx, travelProgress)
+            val liveCorner = lerpFloat(anchorRadiusPx, 22.dp.toPx(), m).coerceAtMost(minOf(liveW, liveH) * 0.5f)
+            val liveBtnR = anchorRadiusPx * (1f + 0.07f * sin(m * PI).toFloat())
+
+            val btnPath = Path().apply {
+                addOval(
+                    Rect(
+                        left = anchorCx - liveBtnR,
+                        top = anchorCy - liveBtnR,
+                        right = anchorCx + liveBtnR,
+                        bottom = anchorCy + liveBtnR
+                    )
+                )
             }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val m = morphAnim.value.coerceIn(0f, 1f)
-                if (m <= 0.10f || m >= 0.90f) return@Canvas
-                val bridgeProgress = ((m - 0.10f) / 0.80f).coerceIn(0f, 1f)
-                val bridgeAlpha = sin(bridgeProgress * PI).toFloat().coerceIn(0f, 1f)
-                if (bridgeAlpha <= 0.02f) return@Canvas
+            val menuPath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = liveLeft,
+                        top = liveTop,
+                        right = liveLeft + liveW,
+                        bottom = liveTop + liveH,
+                        cornerRadius = CornerRadius(liveCorner, liveCorner)
+                    )
+                )
+            }
 
-                val inv = 1f - m
-                val travelProgress = 1f - inv * inv // easeOutQuad: clears button early so gap opens visibly!
-                val liveTravelY = lerpFloat(initialTravelYPx, 0f, travelProgress)
-                val liveMenuTopY = settledTopPx + liveTravelY
+            // Smooth concave hourglass metaball bridge while detaching (m < 0.78) and re-merging on collapse
+            val unifiedPath = if (anchorTopRightInRoot != Offset.Zero && m < 0.78f) {
+                val t = ((m - 0.04f) / 0.74f).coerceIn(0f, 1f)
+                val topY = anchorCy
+                val botY = maxOf(liveTop + liveCorner * 0.80f, topY + 2f)
+                val spanY = (botY - topY).coerceAtLeast(2f)
+                val midY = topY + spanY * 0.52f
+                val topHalfW = liveBtnR * lerpFloat(0.95f, 0.36f, t)
+                val botHalfW = minOf(liveW * 0.44f, liveBtnR * lerpFloat(1.06f, 0.44f, t))
+                val waistHalfW = (minOf(topHalfW, botHalfW) * lerpFloat(0.92f, 0.08f, t)).coerceAtLeast(0.8f)
 
-                val topY = anchorCy + anchorRadiusPx * 0.42f
-                val botY = maxOf(liveMenuTopY + 10.dp.toPx(), topY + 6.dp.toPx())
-                val spanY = (botY - topY).coerceAtLeast(4f)
-                val midY = topY + spanY * 0.50f
-
-                val topHalfW = anchorRadiusPx * lerpFloat(0.90f, 0.28f, bridgeProgress)
-                val botHalfW = anchorRadiusPx * lerpFloat(1.06f, 0.36f, bridgeProgress)
-                val waistHalfW = (minOf(topHalfW, botHalfW) * lerpFloat(0.82f, 0.12f, bridgeProgress))
-                    .coerceAtLeast(1.4.dp.toPx())
-
-                val neckPath = Path().apply {
+                val bridgePath = Path().apply {
                     moveTo(anchorCx - topHalfW, topY)
                     lineTo(anchorCx + topHalfW, topY)
                     cubicTo(
-                        anchorCx + topHalfW * 0.86f, topY + spanY * 0.28f,
-                        anchorCx + waistHalfW, midY - spanY * 0.18f,
+                        anchorCx + topHalfW * 0.82f, topY + spanY * 0.28f,
+                        anchorCx + waistHalfW, midY - spanY * 0.16f,
                         anchorCx + waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx + waistHalfW, midY + spanY * 0.18f,
-                        anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
+                        anchorCx + waistHalfW, midY + spanY * 0.16f,
+                        anchorCx + botHalfW * 0.86f, botY - spanY * 0.24f,
                         anchorCx + botHalfW, botY
                     )
                     lineTo(anchorCx - botHalfW, botY)
                     cubicTo(
-                        anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
-                        anchorCx - waistHalfW, midY + spanY * 0.18f,
+                        anchorCx - botHalfW * 0.86f, botY - spanY * 0.24f,
+                        anchorCx - waistHalfW, midY + spanY * 0.16f,
                         anchorCx - waistHalfW, midY
                     )
                     cubicTo(
-                        anchorCx - waistHalfW, midY - spanY * 0.18f,
-                        anchorCx - topHalfW * 0.86f, topY + spanY * 0.28f,
+                        anchorCx - waistHalfW, midY - spanY * 0.16f,
+                        anchorCx - topHalfW * 0.82f, topY + spanY * 0.28f,
                         anchorCx - topHalfW, topY
                     )
                     close()
                 }
-
-                // Soft glass shadow beneath the liquid bridge so it reads clearly on white headers
-                translate(left = 0f, top = 1.8.dp.toPx()) {
-                    drawPath(
-                        path = neckPath,
-                        color = neckShadowColor.copy(alpha = neckShadowColor.alpha * bridgeAlpha)
-                    )
-                }
-
-                // Luminous liquid glass fill
-                drawPath(
-                    path = neckPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            neckFillTop.copy(alpha = 0.94f * bridgeAlpha),
-                            neckFillBot.copy(alpha = 0.92f * bridgeAlpha)
-                        ),
-                        startY = topY,
-                        endY = botY
-                    )
-                )
-
-                // Specular glass highlight spine down the center of the stretched liquid meniscus
-                drawLine(
-                    color = Color.White.copy(alpha = (if (palette.isDark) 0.28f else 0.88f) * bridgeAlpha),
-                    start = Offset(anchorCx - waistHalfW * 0.28f, topY + 2.dp.toPx()),
-                    end = Offset(anchorCx - waistHalfW * 0.28f, botY - 2.dp.toPx()),
-                    strokeWidth = (waistHalfW * 0.34f).coerceIn(1.dp.toPx(), 3.dp.toPx())
-                )
-
-                // Crisp left & right concave liquid-glass meniscus edges (no horizontal seam lines)
-                val leftCurve = Path().apply {
-                    moveTo(anchorCx - topHalfW, topY)
-                    cubicTo(
-                        anchorCx - topHalfW * 0.86f, topY + spanY * 0.28f,
-                        anchorCx - waistHalfW, midY - spanY * 0.18f,
-                        anchorCx - waistHalfW, midY
-                    )
-                    cubicTo(
-                        anchorCx - waistHalfW, midY + spanY * 0.18f,
-                        anchorCx - botHalfW * 0.88f, botY - spanY * 0.26f,
-                        anchorCx - botHalfW, botY
-                    )
-                }
-                val rightCurve = Path().apply {
-                    moveTo(anchorCx + topHalfW, topY)
-                    cubicTo(
-                        anchorCx + topHalfW * 0.86f, topY + spanY * 0.28f,
-                        anchorCx + waistHalfW, midY - spanY * 0.18f,
-                        anchorCx + waistHalfW, midY
-                    )
-                    cubicTo(
-                        anchorCx + waistHalfW, midY + spanY * 0.18f,
-                        anchorCx + botHalfW * 0.88f, botY - spanY * 0.26f,
-                        anchorCx + botHalfW, botY
-                    )
-                }
-                val rimStroke = Stroke(width = 1.0.dp.toPx())
-                val edgeColor = neckRimColor.copy(alpha = neckRimColor.alpha * bridgeAlpha)
-                drawPath(path = leftCurve, color = edgeColor, style = rimStroke)
-                drawPath(path = rightCurve, color = edgeColor, style = rimStroke)
+                val withBridge = Path.combine(PathOperation.Union, btnPath, bridgePath)
+                Path.combine(PathOperation.Union, withBridge, menuPath)
+            } else {
+                Path.combine(PathOperation.Union, btnPath, menuPath)
             }
+
+            // Soft airy Apple diffuse shadow behind the ENTIRE unified liquid shape
+            val shadowAlphaBase = if (palette.isDark) 0.26f else 0.055f
+            translate(left = 0f, top = 6.dp.toPx()) {
+                drawPath(path = unifiedPath, color = Color.Black.copy(alpha = shadowAlphaBase * m))
+            }
+            translate(left = 0f, top = 2.dp.toPx()) {
+                drawPath(path = unifiedPath, color = Color.Black.copy(alpha = shadowAlphaBase * 0.75f * m))
+            }
+
+            // ONE continuous luminous frosted glass fill across button + liquid neck + menu (ZERO seams!)
+            val gradTop = anchorCy - liveBtnR
+            val gradBot = (liveTop + liveH).coerceAtLeast(gradTop + 4f)
+            drawPath(
+                path = unifiedPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(glassFillTop, glassFillBot),
+                    startY = gradTop,
+                    endY = gradBot
+                )
+            )
+
+            // ONE continuous luminous white-ice specular glass rim around the ENTIRE outer contour (ZERO black border!)
+            drawPath(
+                path = unifiedPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(glassRimTop, glassRimMid, glassRimBot),
+                    startY = gradTop,
+                    endY = gradBot
+                ),
+                style = Stroke(width = 1.05.dp.toPx())
+            )
         }
 
-        // Morphing iOS 26 Liquid Glass Popover Card (pulls down out of the button & settles cleanly BELOW it)
+        // Layer 2: Button icon rendered cleanly at the exact anchor circle center (tapping dismisses menu!)
+        if (anchorTopRightInRoot != Offset.Zero && anchorIconContent != null) {
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (anchorCx - anchorRadiusPx).roundToInt(),
+                            (anchorCy - anchorRadiusPx).roundToInt()
+                        )
+                    }
+                    .size(36.dp)
+                    .graphicsLayer {
+                        val m = morphAnim.value.coerceIn(0f, 1f)
+                        val s = 1f + 0.07f * sin(m * PI).toFloat()
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    ),
+                contentAlignment = Alignment.Center,
+                content = anchorIconContent
+            )
+        }
+
+        // Layer 3: Interactive Menu Card content + real-time AGSL backdrop refraction once settled
         Box(
             modifier = Modifier
                 .offset { IntOffset(targetLeftPx.roundToInt(), settledTopPx.roundToInt()) }
@@ -1164,64 +1150,45 @@ fun LiquidGlassPopoverMenu(
                     val m = morphAnim.value.coerceIn(0f, 1f)
                     val inv = 1f - m
                     val travelProgress = 1f - inv * inv
-                    val cornerDp = lerpFloat(54f, 22f, m).dp
-                    val liveShape = RoundedCornerShape(cornerDp)
                     val minScaleX = (anchorCircleDiameterPx / menuWidthPx).coerceIn(0.12f, 0.24f)
+                    val minScaleY = (anchorCircleDiameterPx / menuHeightPx).coerceIn(0.12f, 0.35f)
                     transformOrigin = TransformOrigin(pivotFracX, 0f)
-                    translationY = lerpFloat(initialTravelYPx, 0f, travelProgress)
+                    translationY = lerpFloat(anchorTopY - settledTopPx, 0f, travelProgress)
                     scaleX = lerpFloat(minScaleX, 1.0f, m)
-                    scaleY = lerpFloat(0.16f, 1.0f, m)
-                    alpha = (m * 3.0f).coerceIn(0f, 1f)
-                    shadowElevation = (18.dp * m).toPx()
-                    shape = liveShape
+                    scaleY = lerpFloat(minScaleY, 1.0f, m)
+                    shape = RoundedCornerShape(22.dp)
                     clip = true
-                    ambientShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.44f else 0.12f)
-                    spotShadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.18f)
                 }
         ) {
-            // Layer 1: Real-time AGSL optical refraction & crystal blur of screen content behind the menu
+            // Subtle live AGSL backdrop refraction blended in smoothly after liquid neck detaches
             if (useRealGlass && menuSize.width > 0 && menuSize.height > 0) {
-                RealLensBlurBackdrop(
-                    backdropLayer = backdropLayer,
-                    relativeOffsetProvider = { menuRootOffset - backdropRootOffset },
-                    size = menuSize,
-                    cornerRadius = 22.dp,
-                    isDark = palette.isDark,
-                    blurDp = 8.dp,
-                    refractionHeightDp = 22.dp,
-                    refractionAmountDp = 28.dp,
-                    dispersionDp = 3.4.dp,
-                    centerMagnify = 1.045f,
-                    vibrancySat = if (palette.isDark) 1.46f else 1.38f,
-                    highlightStrength = if (palette.isDark) 0.30f else 0.42f,
-                    modifier = Modifier.matchParentSize()
-                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val m = morphAnim.value.coerceIn(0f, 1f)
+                            alpha = ((m - 0.65f) / 0.35f).coerceIn(0f, 0.42f)
+                        }
+                ) {
+                    RealLensBlurBackdrop(
+                        backdropLayer = backdropLayer,
+                        relativeOffsetProvider = { menuRootOffset - backdropRootOffset },
+                        size = menuSize,
+                        cornerRadius = 22.dp,
+                        isDark = palette.isDark,
+                        blurDp = 8.dp,
+                        refractionHeightDp = 22.dp,
+                        refractionAmountDp = 28.dp,
+                        dispersionDp = 3.4.dp,
+                        centerMagnify = 1.045f,
+                        vibrancySat = if (palette.isDark) 1.46f else 1.38f,
+                        highlightStrength = if (palette.isDark) 0.30f else 0.42f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
             }
 
-            // Layer 2: Luminous translucent glass veil + single crisp glass rim
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(glassVeilBrush)
-                    .drawBehind {
-                        val m = morphAnim.value.coerceIn(0f, 1f)
-                        val cPx = lerpFloat(54f, 22f, m).dp.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                        val strokeW = 0.85.dp.toPx()
-                        val inset = strokeW * 0.5f
-                        drawRoundRect(
-                            brush = outerRimBrush,
-                            topLeft = Offset(inset, inset),
-                            size = androidx.compose.ui.geometry.Size(
-                                (size.width - strokeW).coerceAtLeast(2f),
-                                (size.height - strokeW).coerceAtLeast(2f)
-                            ),
-                            cornerRadius = CornerRadius((cPx - inset).coerceAtLeast(1f), (cPx - inset).coerceAtLeast(1f)),
-                            style = Stroke(width = strokeW)
-                        )
-                    }
-            )
-
-            // Layer 3: Menu items with delayed droplet reveal + vertical finger drag-scrubbing highlight pill
+            // Menu items with delayed droplet reveal + vertical finger drag-scrubbing highlight pill
             val hoverOffsetY by animateDpAsState(
                 targetValue = if (hoveredIdx >= 0) listPadV + itemHeightDp * hoveredIdx else listPadV,
                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
@@ -1410,12 +1377,12 @@ fun FloatingGlassBar(
             )
         )
     } else {
-        // Crisp 360° cool silver-gray glass hairline border (visible on white/light backgrounds like Apple iOS 26)
+        // Pure Apple iOS 26 luminous white-ice specular glass hairline (ZERO dark/black border!)
         Brush.verticalGradient(
             listOf(
-                Color.Black.copy(alpha = 0.10f),
-                Color.Black.copy(alpha = 0.11f),
-                Color.Black.copy(alpha = 0.15f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFFCBD5E1).copy(alpha = 0.34f),
+                Color.White.copy(alpha = 0.84f)
             )
         )
     }
@@ -1423,10 +1390,10 @@ fun FloatingGlassBar(
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (palette.isDark) 14.dp else 10.dp,
+                elevation = if (palette.isDark) 14.dp else 11.dp,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.08f),
-                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.11f)
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.055f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.085f)
             )
             .onGloballyPositioned { coords ->
                 if (unscaledRootOffsetProvider == null) {
