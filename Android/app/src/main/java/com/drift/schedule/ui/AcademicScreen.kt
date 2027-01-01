@@ -80,13 +80,15 @@ fun AcademicScreen(
     viewModel: ScheduleViewModel,
     bottomContentPadding: Dp,
     requestedSubTab: Int = 0,
-    subTabNonce: Long = 0L
+    subTabNonce: Long = 0L,
+    onConsumeSubTabNonce: () -> Unit = {}
 ) {
     val palette = LocalGlassPalette.current
     var subTab by remember { mutableIntStateOf(requestedSubTab.coerceIn(0, 1)) } // 0 = 考试, 1 = 成绩
     LaunchedEffect(subTabNonce) {
         if (subTabNonce != 0L) {
             subTab = requestedSubTab.coerceIn(0, 1)
+            onConsumeSubTabNonce()
         }
     }
     var showAddExamDialog by remember { mutableStateOf(false) }

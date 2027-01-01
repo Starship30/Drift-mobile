@@ -489,13 +489,15 @@ fun DriftScheduleScreen(
                             viewModel = viewModel,
                             bottomContentPadding = bottomBarInsetDp,
                             requestedSubTab = requestedAcademicSubTab,
-                            subTabNonce = academicSubTabNonce
+                            subTabNonce = academicSubTabNonce,
+                            onConsumeSubTabNonce = { academicSubTabNonce = 0L }
                         )
                         DriftTab.SETTINGS -> SettingsScreen(
                             state = state,
                             viewModel = viewModel,
                             bottomContentPadding = bottomBarInsetDp,
                             openPartnerNonce = settingsOpenPartnerNonce,
+                            onConsumeOpenPartnerNonce = { settingsOpenPartnerNonce = 0L },
                             onSubPageChanged = { isSettingsInSubPage = it }
                         )
                     }

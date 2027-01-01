@@ -543,11 +543,11 @@ fun LiquidGlassDropletOverlay(
             .graphicsLayer {
                 val m = morphProvider().coerceIn(0f, 1f)
                 alpha = (m * 1.65f).coerceIn(0f, 1f)
-                shadowElevation = with(density) { (11.dp * m).toPx() }
+                shadowElevation = with(density) { (14.dp * m).toPx() }
                 shape = dropletShape
                 clip = true
-                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.065f)
-                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.10f)
+                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.11f)
+                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.56f else 0.17f)
             }
             .drawBehind {
                 val m = morphProvider().coerceIn(0f, 1f)
@@ -556,7 +556,7 @@ fun LiquidGlassDropletOverlay(
                     ?: (minOf(size.width, size.height) * 0.5f)
                 val cr = CornerRadius(cRadius, cRadius)
 
-                // 1. Crystal-clear iOS 26 glass dome body (transparent middle so magnified icon/label stay razor sharp)
+                // 1. Pure colorless crystal-clear glass dome body (zero artificial rainbow tint!)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
@@ -568,58 +568,32 @@ fun LiquidGlassDropletOverlay(
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.58f * m),
-                                Color.White.copy(alpha = 0.08f * m),
-                                Color.White.copy(alpha = 0.04f * m),
-                                Color.White.copy(alpha = 0.34f * m)
+                                Color.White.copy(alpha = 0.54f * m),
+                                Color.White.copy(alpha = 0.06f * m),
+                                Color.White.copy(alpha = 0.03f * m),
+                                Color.White.copy(alpha = 0.30f * m)
                             )
                         }
                     ),
                     cornerRadius = cr
                 )
 
-                // 2. Delicate iOS 26 bottom curved meniscus rainbow prism shimmer (soft edge refraction, NOT a box border)
-                val prismLipH = (size.height * 0.22f).coerceIn(5.dp.toPx(), 13.dp.toPx())
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color.Transparent,
-                                Color(0xFF38BDF8).copy(alpha = 0.20f * m),
-                                Color(0xFFA855F7).copy(alpha = 0.14f * m),
-                                Color(0xFFFB923C).copy(alpha = 0.18f * m),
-                                Color.Transparent
-                            )
-                        } else {
-                            listOf(
-                                Color.Transparent,
-                                Color(0xFF38BDF8).copy(alpha = 0.14f * m),
-                                Color(0xFFA855F7).copy(alpha = 0.10f * m),
-                                Color(0xFFFB923C).copy(alpha = 0.12f * m),
-                                Color.Transparent
-                            )
-                        }
-                    ),
-                    topLeft = Offset(0f, size.height - prismLipH),
-                    size = androidx.compose.ui.geometry.Size(size.width, prismLipH)
-                )
-
-                // 3. Single luminous ice-glass specular outer rim (ZERO dark/black border!)
+                // 2. Single crisp cool-silver glass rim (clear separation on #FFFFFF without muddy black outline)
                 val strokeW = 1.0.dp.toPx()
                 val inset = strokeW * 0.5f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (isDark) {
                             listOf(
-                                Color.White.copy(alpha = 0.56f * m),
-                                Color.White.copy(alpha = 0.16f * m),
-                                Color.White.copy(alpha = 0.36f * m)
+                                Color.White.copy(alpha = 0.58f * m),
+                                Color.White.copy(alpha = 0.18f * m),
+                                Color.White.copy(alpha = 0.38f * m)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.96f * m),
-                                Color(0xFFCBD5E1).copy(alpha = 0.36f * m),
-                                Color.White.copy(alpha = 0.88f * m)
+                                Color(0xFF94A3B8).copy(alpha = 0.28f * m),
+                                Color(0xFF64748B).copy(alpha = 0.22f * m),
+                                Color(0xFF475569).copy(alpha = 0.32f * m)
                             )
                         }
                     ),
@@ -937,9 +911,9 @@ fun LiquidGlassPopoverMenu(
 
     val glassFillTop = if (palette.isDark) Color(0xFF2B2B32).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.93f)
     val glassFillBot = if (palette.isDark) Color(0xFF1C1C21).copy(alpha = 0.92f) else Color(0xFFF5F7FB).copy(alpha = 0.88f)
-    val glassRimTop = if (palette.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.98f)
-    val glassRimMid = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFCBD5E1).copy(alpha = 0.36f)
-    val glassRimBot = if (palette.isDark) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.86f)
+    val glassRimTop = if (palette.isDark) Color.White.copy(alpha = 0.42f) else Color(0xFF94A3B8).copy(alpha = 0.24f)
+    val glassRimMid = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF94A3B8).copy(alpha = 0.18f)
+    val glassRimBot = if (palette.isDark) Color.White.copy(alpha = 0.26f) else Color(0xFF64748B).copy(alpha = 0.26f)
     val hoverPillColor = if (palette.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.07f)
 
     BoxWithConstraints(
@@ -1377,12 +1351,12 @@ fun FloatingGlassBar(
             )
         )
     } else {
-        // Pure Apple iOS 26 luminous white-ice specular glass hairline (ZERO dark/black border!)
+        // Refined cool-silver translucent glass hairline (clear separation on #FFFFFF without harsh black border)
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color(0xFFCBD5E1).copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.84f)
+                Color(0xFF94A3B8).copy(alpha = 0.24f),
+                Color(0xFF64748B).copy(alpha = 0.20f),
+                Color(0xFF475569).copy(alpha = 0.28f)
             )
         )
     }
@@ -1390,10 +1364,10 @@ fun FloatingGlassBar(
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (palette.isDark) 14.dp else 11.dp,
+                elevation = if (palette.isDark) 14.dp else 13.dp,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.055f),
-                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.085f)
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.085f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.48f else 0.13f)
             )
             .onGloballyPositioned { coords ->
                 if (unscaledRootOffsetProvider == null) {

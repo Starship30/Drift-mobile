@@ -135,6 +135,7 @@ fun SettingsScreen(
     viewModel: ScheduleViewModel,
     bottomContentPadding: Dp,
     openPartnerNonce: Long = 0L,
+    onConsumeOpenPartnerNonce: () -> Unit = {},
     onSubPageChanged: (Boolean) -> Unit = {}
 ) {
     val palette = LocalGlassPalette.current
@@ -147,6 +148,7 @@ fun SettingsScreen(
     LaunchedEffect(openPartnerNonce) {
         if (openPartnerNonce != 0L) {
             currentRoute = SettingsRoute.PARTNER
+            onConsumeOpenPartnerNonce()
         }
     }
 
